@@ -127,6 +127,7 @@ pub fn run_parity_case(case_dir: &Path) -> Result<String, String> {
     let res = run_episode(&bars_arc, &inst, &sim, &rand, policy.as_mut(), seed, 0,
                           l2_fn.as_mut().map(|f| f as &mut dyn FnMut(&[f32; 8]) -> f32));
 
+
     let mut report = String::new();
     let mut failures: Vec<String> = Vec::new();
 
