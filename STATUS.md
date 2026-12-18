@@ -1,75 +1,56 @@
-# 현재 상황 보고 및 미구현 작업 목록 (2026-12-19, 1차 완제품 마무리 이후)
+# 현재 상황 보고 (2026-12-19, 2차 완료)
 
-## 1. 현재 상황 — 1차(완제품 마무리) 완료
-
-### 1.1 1차 항목 결과
+## 1. 2차 항목 결과 (커버리지 갭 + 운영)
 
 | 항목 | 결과 |
 |---|---|
-| A3 `research/pyproject.toml` | ✅ hatchling 패키징 + editable 설치 + `[project.scripts]` |
-| A2 `qtresearch` CLI | ✅ prepare/train/export/evaluate/exec-model/t3 — evaluate·t3 스모크 통과 |
-| B5 set_mode 훅 복원 | ✅ Python run_episode에 E10 훅 복원(Rust와 동일 순서: act→set_mode) |
-| B5 composite 골든 | ✅ **case7_composite_ddswitch(74 trades) Python↔Rust 완전 일치** — Rust 특징 빌더가 Python과 비트 일치함을 검증 |
-| A1 Rust MC ONNX 정책 | ✅ ppo_v1 정책으로 1,000 eps 실행(681 eps/s), OnnxPolicy/Composite이 engine-ort에 상주, 특징 빌더 내장 |
-| A4 cargo 자동화 테스트 | ✅ `engine-io/tests/parity_golden.rs` — T2 전체(7케이스) + T4 재현성 → `cargo test --release` 4 passed |
-| A8 경고·문서 강제 | ✅ 빌드 경고 0개, engine-ort·engine-mc에 `#![deny(missing_docs)]` 적용(전 필드 문서화) |
+| **B1** bankruptcy 골든 케이스 | ✅ **case10_bankruptcy** — gap 데이터셋(spec v1.1 신규, ±1~2% open 갭) + cash-clamp 경계에서 첫 체결 갭 체결가로 cash<0 → term=bankruptcy, Python↔Rust 일치 |
+| **B2** daily-loss flatten | ✅ **case8_daily_loss_flat** — limit 30k + sine(period 30, amp 1.0) → 140 bars flatten 발동, 일치 |
+| **B3** gap 이벤트 실발동 | ✅ **case9_gap_events** — gap_prob=0.5 고정 → 20체결 중 9건 gap 적용(gap_ticks 1~10), 일치 |
+| **B4** T1 스키마 독립 테스트 | ✅ FNV-1a 컬럼 해시 프로토콜 — Python(pyarrow) 핑거프린트 ↔ Rust(arrow-rs) 대조. pytest + cargo test 양측 통과 |
+| **B6** deny(missing_docs) core/io 확장 | ⏸ 보류 — 문서화 규모 대비 리스크, 3차로 이동 (ort·mc는 적용 완료) |
+| **C1** Windows 운영 스크립트 | ✅ `scripts/run_all.ps1` (repo-local .venv 우선, 단계별 실패 게이트) |
+| **C2** CI 워크플로 | ✅ `.github/workflows/ci.yml` — Windows+Ubuntu 매트릭스: uv venv → cargo build → golden → T2 parity → cargo test → pytest → T3 (※원격에서 실제 실행은 아직) |
+| **C3** git 초기화 | ✅ 첫 커밋 `9500e59`, 클린 트리, .gitignore(target/data/reports 등) |
+| **C4** 풀사이클 단일 실증 | ✅ **`run_all.ps1` 7단계 전부 통과** — 데이터셋 → 골든 10케이스 → T2 패리티(10 PASS) → cargo test(5) → pytest(5) → T3(diff 0.0) → MC 10,000 eps |
 
-### 1.2 검증 스코어보드 (전부 최신 재실행)
+### 2차 과정에서 발견·해결한 이슈
 
-- RNG known-answer (cargo test): PASS
-- **T2 엔진 패리티 7케이스** (L0/L1/L2, 랜덤화, 리스크 절삭, DD 종료, composite 스위칭): PASS — 정수 100%
-- **T3 ONNX 정책 패리티** 390행동: PASS (max_abs_diff = 0.0)
-- **T4 재현성**: Python 시맨틱 동일 / Rust 바이트 동일 (cargo test 포함): PASS
-- pytest 4종: PASS / cargo test 4종: PASS
-- 신규 검증: **A1** — Rust 몬테카를로가 학습 ONNX 정책으로 1,000 에피소드 실행 리포트 생성
+1. **pyarrow 버전 간 parquet 읽기 차이**: pyarrow ≤22는 ARROW:schema 메타데이터에서
+   이름 없는 인덱스성 컬럼('')을 복원 → 스키마 검증 실패. **data_spec D2에 "이름 없는 컬럼 무시" 규칙 추가(v1.1)**,
+   로더에 필터 적용. pyarrow 22/26 양쪽에서 동일 동작 확인.
+2. **환경 비자립**: run_all이 PATH python(다른 venv, onnxruntime/pyarrow 22 없음)을 쓰면 실패 →
+   **repo-local `.venv`(uv, torch-cpu 33패키지) 생성 + ps1 우선 사용**으로 자립화.
+3. **ort Environment 프로세스당 1회 제한**: 전역 OnceLock 캐시로 해결 (engine-ort).
 
-### 1.3 신규 산출물
+### 현재 검증 스코어보드 (전부 최신 재실행)
 
-- `research/pyproject.toml`, `research/src/qtresearch/cli.py`, `research/src/qtresearch/tools/`
-- `engine/crates/engine-ort/src/lib.rs` — OnnxPolicy(특징 빌더)+Composite+전역 ORT Environment 캐시
-- `engine/crates/engine-io/tests/parity_golden.rs`
-- `models/dummy_base`, `models/dummy_risk_off` (E10 스위칭 테스트용 결정론 ONNX 정책)
-- `specs/parity/case7_composite_ddswitch`
-- `configs/sim_onnx_tiny.toml`, `reports/mc_ppo_v1`
+- **T2 패리티 10케이스**: PASS — L0/L1/L2/랜덤화/리스크 절삭/현금 클램프/DD 종료/daily-loss flatten/gap 이벤트/**bankruptcy**/composite 스위칭
+- **T1 스키마**: PASS (pytest 5종 + cargo test 포함)
+- **T3 ONNX 정책**: PASS (390행동 max_abs_diff = 0.0)
+- **T4 재현성**: PASS (Rust 바이트 동일)
+- cargo test 5종 + pytest 5종: PASS
+- **풀사이클**: run_all.ps1 7단계 ALL PASSED
 
 ---
 
-## 2. 미구현 작업 목록 (잔여)
+## 2. 잔여 작업
 
-### B. 검증 커버리지 갭 (2차 권장)
-
+### 2차 미완
 | # | 작업 | 비고 |
 |---|---|---|
-| B1 | bankruptcy 종료 골든 케이스 | 과거 버그 회귀 테스트 |
-| B2 | daily-loss flatten 트리거 골든 케이스 | 구현됨, 트리거 케이스만 추가 |
-| B3 | gap 이벤트 실발동 골든 케이스 | gu<gap_prob 경로 검증 |
-| B4 | T1 독립 자동 테스트 | 동일 parquet 양쪽 파싱 대조 |
-| B6 | `#![deny(missing_docs)]`를 engine-core/engine-io로 확장 | 현재 engine-ort/mc만 적용 |
+| B6 | deny(missing_docs)를 engine-core/engine-io로 확장 | 문서화 작업량 큼 — 3차 |
+| C2 검증 | CI 워크플로를 실제 원격(GitHub 등)에서 실행 | 로컬 동일 절차는 run_all로 입증됨 |
 
-### C. 운영·품질 (2차)
-
+### 3차(v2 후보 — 기존 목록 유지)
 | # | 작업 |
 |---|---|
-| C1 | Windows용 make 대체 스크립트(scripts/run_all.ps1) |
-| C2 | CI 파이프라인(uv sync + cargo build + parity + pytest + t3 게이트) |
-| C3 | git 초기화 + 첫 커밋 + lock 파일 커밋 |
-| C4 | `make demo` 단일 커맨드 풀사이클 실증 |
-
-### D. 기능 확장 (v2 후보 — 변동 없음)
-
-| # | 작업 |
-|---|---|
-| D1 | 학습 관측에 히스토리 버퍼(논문 30×stride 3) |
-| D2 | 지정가 주문·부분체결·아이스버그 |
+| D1 | 학습 관측 히스토리 버퍼(논문 30×stride 3) |
+| D2 | 지정가·부분체결·아이스버그 |
 | D3 | 멀티에셋 + 포트폴리오 최적화 |
-| D4 | 계층형 RL(레짐 상위 정책), distillation |
+| D4 | 계층형 RL, distillation |
 | D5 | 온라인 적응/호가창 피처 |
-| D6 | 소액 실거래 체결 로그 수집기 + 원커맨드 재학습 |
-| D7 | 성능 2배 최적화 (100만 eps ≤ 30분) — 현재 ONNX 정책 MC 681 eps/s(에피소드당 세션 로드 포함), 세션 공유 시 대폭 개선 여지 |
-| D8 | mc 에피소드 결과 Parquet 출력 (현재 JSON) |
+| D6 | 소액 실거래 체결 로그 수집 + 원커맨드 재학습 |
+| D7 | 성능 2배(100만 eps ≤ 30분) — ONNX 정책 MC 세션 공유(현재 681 eps/s, 로드 병목) |
+| D8 | mc 에피소드 결과 Parquet 출력 |
 | D9 | `qt-engine report` 독립 서브커맨드 |
-
-### 권장 실행 순서
-
-**2차**: B1→B2→B3→B4 → B6 → C1~C4
-**3차**: D1 → D6 → D7(D8 포함) → D4/D5 → D9
