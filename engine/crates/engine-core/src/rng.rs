@@ -1,10 +1,14 @@
 //! Deterministic RNG per engine_spec §E8.
 //! MUST match `qtresearch/rng.py` bit-exactly.
 
+/// Golden-ratio increment added to the stream state on every draw.
 pub const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
-pub const TWO_POW_M53: f64 = 1.1102230246251565404236316680908203125e-16; // 2^-53 exact
+/// 2^-53 — converts the top 53 bits of a u64 draw into a uniform in [0, 1).
+pub const TWO_POW_M53: f64 = 1.1102230246251565404236316680908203125e-16;
 
 #[inline]
+/// One splitmix64 mixing round of an arbitrary integer (NO state increment —
+/// only `next_u64` advances the stream state).
 pub fn mix64(x: u64) -> u64 {
     // Pure mixing round (NO state increment here; only next_u64 advances state).
     let mut z = x;
@@ -20,15 +24,19 @@ pub fn derive_episode_seed(base_seed: u64, episode_id: u64) -> u64 {
     mix64(base_seed ^ episode_id)
 }
 
+/// splitmix64 stream: state += GOLDEN per draw, output = mix of the new state.
 pub struct SplitMix64 {
+    /// Current stream state (advanced by GOLDEN on each draw).
     pub state: u64,
 }
 
 impl SplitMix64 {
+    /// Creates a stream positioned at `state` (callers use `derive_episode_seed`).
     pub fn new(state: u64) -> Self {
         SplitMix64 { state }
     }
 
+    /// Next raw 64-bit output.
     pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(GOLDEN);
         let mut z = self.state;
@@ -52,6 +60,7 @@ impl SplitMix64 {
         (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
     }
 
+    /// Uniform in [low, high).
     pub fn uniform(&mut self, low: f64, high: f64) -> f64 {
         low + self.next_f64() * (high - low)
     }
@@ -63,6 +72,7 @@ impl SplitMix64 {
         v.clamp(low, high)
     }
 
+    /// Uniform index in [0, n) for `choice` distributions.
     pub fn choice_index(&mut self, n: usize) -> usize {
         self.uniform_int(0, n as i64 - 1) as usize
     }

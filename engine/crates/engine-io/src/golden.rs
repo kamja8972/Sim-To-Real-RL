@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::config::{load_randomization, load_sim_config};
 use crate::load::{load_bars, load_instruments};
 
+/// Builds the policy for a golden case, resolving model paths against the repo root.
+#[allow(clippy::too_many_arguments)]
 fn build_policy(sim: &SimConfig, first_close: i64, bars: std::sync::Arc<engine_core::types::Bars>,
                 tick_mul: i64, resolved_paths: Option<&std::collections::HashMap<String, std::path::PathBuf>>)
     -> Box<dyn Policy> {

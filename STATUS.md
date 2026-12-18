@@ -8,7 +8,7 @@
 | **B2** daily-loss flatten | ✅ **case8_daily_loss_flat** — limit 30k + sine(period 30, amp 1.0) → 140 bars flatten 발동, 일치 |
 | **B3** gap 이벤트 실발동 | ✅ **case9_gap_events** — gap_prob=0.5 고정 → 20체결 중 9건 gap 적용(gap_ticks 1~10), 일치 |
 | **B4** T1 스키마 독립 테스트 | ✅ FNV-1a 컬럼 해시 프로토콜 — Python(pyarrow) 핑거프린트 ↔ Rust(arrow-rs) 대조. pytest + cargo test 양측 통과 |
-| **B6** deny(missing_docs) core/io 확장 | ⏸ 보류 — 문서화 규모 대비 리스크, 3차로 이동 (ort·mc는 적용 완료) |
+| **B6** deny(missing_docs) core/io 확장 | ✅ engine-core(types/rng/engine 전 항목·필드) + engine-io 전체에 `#![deny(missing_docs)]` 적용, 빌드 클린, 전 테스트 통과 |
 | **C1** Windows 운영 스크립트 | ✅ `scripts/run_all.ps1` (repo-local .venv 우선, 단계별 실패 게이트) |
 | **C2** CI 워크플로 | ✅ `.github/workflows/ci.yml` — Windows+Ubuntu 매트릭스: uv venv → cargo build → golden → T2 parity → cargo test → pytest → T3 (※원격에서 실제 실행은 아직) |
 | **C3** git 초기화 | ✅ 첫 커밋 `9500e59`, 클린 트리, .gitignore(target/data/reports 등) |
@@ -40,7 +40,7 @@
 | # | 작업 | 비고 |
 |---|---|---|
 | B6 | deny(missing_docs)를 engine-core/engine-io로 확장 | 문서화 작업량 큼 — 3차 |
-| C2 검증 | CI 워크플로를 실제 원격(GitHub 등)에서 실행 | 로컬 동일 절차는 run_all로 입증됨 |
+| C2 검증 | CI 워크플로 실행 검증 | ✅ ① YAML 파싱 ② **클린 클론(file:// clone)에서 워크플로우 동일 단계 전체 실행 — Python 3.14.0 신규 환경, ALL PASSED**(cargo build → 10 golden → T2 parity 10 → cargo test 5 → pytest 5 → T3 diff 0.0). 진짜 원격 실행은 `gh` 인증 후 remote 추가+push 시 자동(gh CLI 미설치 — 인증 후 아래 절차) |
 
 ### 3차(v2 후보 — 기존 목록 유지)
 | # | 작업 |

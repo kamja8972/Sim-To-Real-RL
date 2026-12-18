@@ -4,84 +4,140 @@
 use crate::rng::{derive_episode_seed, SplitMix64};
 use crate::types::{Instrument, Randomization, SimConfig};
 
+/// Nanoseconds per UTC day (day-boundary detection for daily-loss rules).
 pub const DAY_NS: i64 = 86_400_000_000_000;
 
 #[inline]
+/// Float-to-integer truncation toward zero (matches Python `int()`) — §E4.
 pub fn trunc_toward_zero(x: f64) -> i64 {
     // Rust float->int cast truncates toward zero, same as Python int().
     x as i64
 }
 
 #[inline]
+/// Rounds a non-negative float half-away-from-zero — §E2/E5 rounding rule.
 pub fn round_half_away_pos(x: f64) -> i64 {
     (x + 0.5).floor() as i64
 }
 
 #[inline]
+/// Notional value of one lot at `px_tick` (minor units) — §E2 conversion.
 pub fn value_per_lot(px_tick: i64, inst: &Instrument) -> i64 {
     px_tick * inst.tick_size * inst.lot_size * inst.contract_size
 }
 
+/// One order record with final status and RNG draw results (§E11 orders.csv row).
 #[derive(Debug, Clone)]
 pub struct Order {
+    /// Monotonic order id (1-based, per episode).
     pub order_id: i64,
+    /// Send timestamp: send-bar start + bar_duration - 1.
     pub ts_send: i64,
+    /// Index of the bar that created the order.
     pub send_bar: usize,
+    /// "buy" | "sell".
     pub side: String,
+    /// Requested quantity (lots).
     pub qty_requested: i64,
+    /// Send-bar close price (ticks) — recorded as requested price.
     pub px_requested: i64,
-    pub status: String, // pending|filled|cancelled|risk_rejected
+    /// pending | filled | cancelled | risk_rejected.
+    pub status: String,
+    /// Machine reason: replaced | risk_clamped | cash_clamped | zero_after_clamp | beyond_data | episode_end | "".
     pub reason: String,
+    /// Fill timestamp (ts_send + latency).
     pub ts_fill: i64,
+    /// Filled quantity (lots; v1 = qty_requested).
     pub qty_filled: i64,
+    /// Fill price (ticks).
     pub px_filled: i64,
+    /// Commission charged (minor units).
     pub fee: i64,
+    /// Intended target position when the order was created (keep-pending rule).
     pub intended_q_star: i64,
+    /// Drawn latency (nanoseconds).
     pub latency_ns: i64,
+    /// Drawn adverse gap (ticks; 0 when not triggered).
     pub gap_ticks: i64,
+    /// Drawn standard-normal slippage noise.
     pub slip_noise_z: f64,
+    /// Whether the one-time per-order RNG draws have been consumed (§E8).
     pub draws_done: bool,
 }
 
+/// One executed fill (§E11 trades.csv row).
 #[derive(Debug, Clone)]
 pub struct Trade {
+    /// Originating order id.
     pub order_id: i64,
+    /// Order send timestamp.
     pub ts_send: i64,
+    /// Fill timestamp.
     pub ts_fill: i64,
+    /// "buy" | "sell".
     pub side: String,
+    /// Requested quantity (lots).
     pub qty_requested: i64,
+    /// Filled quantity (lots).
     pub qty_filled: i64,
+    /// Requested price (send-bar close, ticks).
     pub px_requested: i64,
+    /// Fill price (ticks).
     pub px_filled: i64,
+    /// Commission (minor units).
     pub fee: i64,
+    /// Liquidity flag (v1: always "taker").
     pub liquidity: String,
 }
 
+/// Episode-level metrics (§E7/E9) — serialized to summary.json.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Summary {
+    /// Final equity minus initial cash (minor units).
     pub pnl_minor: i64,
+    /// PnL as basis points of initial cash.
     pub return_bp: f64,
+    /// Max peak-to-trough drawdown (bp).
     pub max_drawdown_bp: f64,
+    /// Number of fills.
     pub n_trades: usize,
+    /// Sum of |qty_filled| (lots).
     pub turnover_lots: i64,
+    /// Sum of fees (minor units).
     pub fees_minor: i64,
+    /// True iff terminated_reason == "end_of_data".
     pub survived: bool,
+    /// end_of_data | bankruptcy | max_drawdown.
     pub terminated_reason: String,
+    /// Annualized Sharpe estimate over per-bar equity returns.
     pub sharpe_est: f64,
+    /// Median order latency (ns).
     pub latency_p50_ns: f64,
+    /// 95th percentile order latency (ns).
     pub latency_p95_ns: f64,
+    /// Base seed used for this episode.
     pub seed: u64,
+    /// Episode id.
     pub episode_id: i64,
+    /// Number of bars processed (equity marks).
     pub n_bars: usize,
+    /// Total order records (including rejected/cancelled).
     pub n_orders: usize,
+    /// Orders rejected by the risk layer.
     pub n_rejected: usize,
+    /// Orders clamped by risk/cash rules.
     pub n_risk_clamped: usize,
 }
 
+/// Full episode output: summary, trades, orders, and the per-bar equity curve.
 pub struct EpisodeResult {
+    /// Episode-level metrics (§E7).
     pub summary: Summary,
+    /// Fill records (§E11 trades.csv order).
     pub trades: Vec<Trade>,
+    /// Order records with final status (§E11 orders.csv order).
     pub orders: Vec<Order>,
+    /// (bar ts, marked equity) per processed bar.
     pub equity: Vec<(i64, i64)>,
 }
 
@@ -130,22 +186,36 @@ pub fn features_at_fill(bars: &crate::types::Bars, fill_bar: usize, qty: i64,
 
 /// Observation passed to policies (§E3.3) — mirrors Python build_obs fields.
 pub struct Obs {
+    /// Current bar close (ticks as f64).
     pub close_tick: f64,
+    /// Current bar index as f64.
     pub t: f64,
+    /// Current position (lots, signed).
     pub position: i64,
+    /// Cash balance (minor units).
     pub cash: i64,
+    /// Marked equity: cash + position x value_per_lot(close).
     pub equity: i64,
+    /// Episode initial cash.
     pub initial_cash: i64,
+    /// Current drawdown from running peak (bp).
     pub dd_now_bp: f64,
+    /// Whether the daily-loss flatten flag is active.
     pub flat_for_day: bool,
+    /// Current bar volume (lots as f64).
     pub volume: f64,
 }
 
+/// Policy interface: one action per bar from the current observation.
 pub trait Policy {
+    /// Returns the continuous action in [-1, 1] for this bar.
     fn act(&mut self, obs: &Obs) -> f64;
+
+    /// Composite-policy hook (§E10); default is a no-op.
     fn set_mode(&mut self, _mode: &str) {}
 }
 
+/// Null policy: always action 0 (baseline runs).
 pub struct NoPolicy;
 impl Policy for NoPolicy {
     fn act(&mut self, _obs: &Obs) -> f64 {
@@ -153,9 +223,13 @@ impl Policy for NoPolicy {
     }
 }
 
+/// Deterministic sine policy (parity workhorse): a = amp * sin(2*pi*t/period).
 pub struct DummySine {
+    /// Sine period in bars.
     pub period: i64,
+    /// Sine amplitude.
     pub amplitude: f64,
+    /// Internal bar counter.
     pub t: i64,
 }
 impl Policy for DummySine {
@@ -166,7 +240,9 @@ impl Policy for DummySine {
     }
 }
 
+/// Price-reversion dummy: a = tanh((ref - close) / (0.01 * ref)).
 pub struct DummyChase {
+    /// Reference (anchor) price.
     pub ref_price: f64,
 }
 impl Policy for DummyChase {
@@ -175,18 +251,29 @@ impl Policy for DummyChase {
     }
 }
 
+/// Scenario parameters resolved from randomization draws (§E9).
 pub struct Scenario {
+    /// Fee multiplier applied to instrument fee_rate_bps.
     pub fee_mult: f64,
+    /// Base slippage in ticks (NaN = use sim default).
     pub slip_ticks: f64,
+    /// Slippage noise std (NaN = use sim default).
     pub noise_std: f64,
+    /// Linear impact lambda (NaN = use sim default).
     pub impact_lambda: f64,
+    /// Per-order gap probability (NaN = use sim default).
     pub gap_prob: f64,
+    /// Gap size upper bound in ticks (-1 = use sim default).
     pub gap_max_ticks: i64,
+    /// Volatility regime values (None = no randomization).
     pub vol_values: Option<Vec<f64>>,
+    /// Per-bar regime switch probability.
     pub vol_switch_prob: f64,
+    /// Current volatility multiplier.
     pub vol_mult: f64,
 }
 
+/// Episode-start scenario draws in the FIXED order of §E8.
 fn scenario_draws(rand: &Option<Randomization>, rng: &mut SplitMix64) -> Scenario {
     let mut sc = Scenario {
         fee_mult: 1.0,
@@ -231,6 +318,7 @@ fn scenario_draws(rand: &Option<Randomization>, rng: &mut SplitMix64) -> Scenari
     sc
 }
 
+/// Linear-interpolation percentile over a sorted list (§E7).
 fn percentile(sorted: &[i64], q: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
@@ -244,6 +332,10 @@ fn percentile(sorted: &[i64], q: f64) -> f64 {
     sorted[lo] as f64 + ((sorted[hi] - sorted[lo]) as f64) * (p - lo as f64)
 }
 
+/// Runs a full episode by driving [`Scenario`]/state machine per §E3 with `policy`.
+///
+/// `l2` must be provided when `sim.exec.fill_model == "L2"`: it receives the 8
+/// E5-L2 features and returns the raw slippage prediction in ticks (f32 semantics).
 #[allow(clippy::too_many_arguments)]
 pub fn run_episode(
     bars: &crate::types::Bars,

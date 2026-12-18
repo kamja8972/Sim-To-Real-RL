@@ -3,6 +3,10 @@
 use arrow::array::{Array, Int64Array, Int32Array, StringArray};
 use engine_core::types::{Bar, Bars, Instrument};
 
+/// Reads instruments.parquet from a dataset directory.
+///
+/// # Errors
+/// Returns a message on I/O, schema, or empty-table failure.
 pub fn load_instruments(data_dir: &std::path::Path) -> Result<Vec<Instrument>, String> {
     let path = data_dir.join("instruments.parquet");
     let file = std::fs::File::open(&path).map_err(|e| format!("open {:?}: {}", path, e))?;
@@ -42,6 +46,10 @@ pub fn load_instruments(data_dir: &std::path::Path) -> Result<Vec<Instrument>, S
     Ok(out)
 }
 
+/// Reads bars_<id>.parquet and validates ordering/OHLC invariants.
+///
+/// # Errors
+/// Returns a message on I/O, schema, or invariant failure.
 pub fn load_bars(data_dir: &std::path::Path, instrument_id: i32) -> Result<Bars, String> {
     let path = data_dir.join(format!("bars_{}.parquet", instrument_id));
     let file = std::fs::File::open(&path).map_err(|e| format!("open {:?}: {}", path, e))?;
