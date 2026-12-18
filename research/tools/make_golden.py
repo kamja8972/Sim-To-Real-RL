@@ -278,6 +278,76 @@ type = "dummy_chase"
 bars_per_year = 98_280
 ''',
      None, 0),
+    ("case11_partial_fills",
+     '''schema_version = 1
+
+[data]
+dir = "data/tiny"
+
+[episode]
+initial_cash_minor = 10000000
+instrument_id = 1
+
+[risk]
+v_max_minor = 200000000
+max_leverage = 50.0
+max_position_lots = 0
+daily_loss_limit_minor = 0
+max_drawdown_bp = 0
+
+[execution]
+fill_model = "L0"
+latency_ns = 0
+slippage_ticks = 1.0
+slippage_noise_std = 0.0
+impact_lambda = 0.0
+gap_prob = 0.0
+gap_max_ticks = 0
+participation_rate = 0.01
+
+[policy]
+type = "dummy_chase"
+
+[metrics]
+bars_per_year = 98_280
+''',
+     None, 21),
+    ("case12_limit_orders",
+     '''schema_version = 1
+
+[data]
+dir = "data/tiny"
+
+[episode]
+initial_cash_minor = 10000000
+instrument_id = 1
+
+[risk]
+v_max_minor = 200000000
+max_leverage = 50.0
+max_position_lots = 0
+daily_loss_limit_minor = 0
+max_drawdown_bp = 0
+
+[execution]
+fill_model = "L0"
+order_type = "limit"
+limit_offset_ticks = 100
+participation_rate = 0.5
+latency_ns = 0
+slippage_ticks = 0.0
+slippage_noise_std = 0.0
+impact_lambda = 0.0
+gap_prob = 0.0
+gap_max_ticks = 0
+
+[policy]
+type = "dummy_chase"
+
+[metrics]
+bars_per_year = 98_280
+''',
+     None, 21),
 ]
 
 if __name__ == "__main__":

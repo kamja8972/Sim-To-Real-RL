@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "exec_model_id": "exec_v2_live",
+  "feature_list": [
+    "qty_over_adv20",
+    "log1p_qty",
+    "ret5",
+    "ret20",
+    "vol5_over_vol20",
+    "spread_bp",
+    "vol_mult",
+    "slip_ticks"
+  ],
+  "onnx": {
+    "file": "exec_model.onnx",
+    "sha256": "583ecd016f9c9edb9b072b5bf0c23dd95ecfd3871953da8104215b8bc46e635e"
+  },
+  "output": "slip_ticks_f32",
+  "created_at": "2026-12-18T21:24:21Z"
+}

@@ -23,6 +23,8 @@ from qtresearch.engine_ref.runner import resolve_data_dir, find_repo_root
 
 FEATURES = ["log_ret_1", "log_ret_5", "log_ret_20", "vol_20",
             "pos_frac", "unreal_bp", "prev_action"]
+# D5: v2 feature set adds order-book features (spread, depth imbalance).
+FEATURES_V2 = FEATURES + ["spread_bp", "depth_imbalance"]
 DEFAULT_CURRICULUM = {"c2_start": 0.0, "c2_end": 0.5, "c3_start": 0.0, "c3_end": 0.5}
 
 
@@ -46,13 +48,29 @@ def compute_features(bars: dict[str, list], t: int, position: int, vpl: int,
     }
 
 
+def compute_features_v2(bars: dict[str, list], t: int, position: int, vpl: int,
+                        equity: int, initial_cash: int, prev_action: float) -> dict[str, float]:
+    """v1 features + order-book features (D5): spread_bp, depth_imbalance."""
+    base = compute_features(bars, t, position, vpl, equity, initial_cash, prev_action)
+    c = bars["close"]; bb = bars["best_bid"]; ba = bars["best_ask"]
+    bs = bars["bid_size"]; asz = bars["ask_size"]
+    spread_bp = (ba[t] - bb[t]) / c[t] * 10000.0 if c[t] > 0 and ba[t] > bb[t] else 0.0
+    total = bs[t] + asz[t]
+    imb = (bs[t] - asz[t]) / total if total > 0 else 0.0
+    base["spread_bp"] = spread_bp
+    base["depth_imbalance"] = imb
+    return base
+
+
 class Sim2RealEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, config_path: str, rand_path: str | None = None,
                  base_seed: int = 42, episode_offset: int = 0,
                  curriculum: dict | None = None, iter_frac: float = 0.0,
-                 reward_dd_penalty: float = 10.0):
+                 reward_dd_penalty: float = 10.0,
+                 feature_set: str = "v1",
+                 history_length: int = 0, history_stride: int = 3):
         super().__init__()
         self.config_path = config_path
         self.rand_path = rand_path
@@ -64,15 +82,22 @@ class Sim2RealEnv(gym.Env):
             self.curriculum.update(curriculum)
         self.iter_frac = iter_frac
         self.reward_dd_penalty = reward_dd_penalty
+        # D5/D1: feature set + history window (D1: paper-style 30-step x stride 3)
+        self.feature_set = feature_set
+        self.feat_names = list(FEATURES_V2) if feature_set == "v2" else list(FEATURES)
+        self.history_length = int(history_length)
+        self.history_stride = max(1, int(history_stride))
+        self._hist_buffer: list[np.ndarray] = []
         self._repo = find_repo_root(config_path)
         self.sim = SimConfig.from_file(config_path)
         self.rand = Randomization.from_file(rand_path).raw if rand_path else None
         data_dir = resolve_data_dir(self.sim, self._repo)
         self.bars = dio.load_bars(data_dir, self.sim.instrument_id)
         self.inst = dio.load_instruments(data_dir)[0]
+        self._obs_dim = len(self.feat_names) * (self.history_length if self.history_length > 0 else 1)
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(1,), dtype=np.float32)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf,
-                                                shape=(len(FEATURES),), dtype=np.float32)
+                                                shape=(self._obs_dim,), dtype=np.float32)
         self._runner: EpisodeRunner | None = None
         self._prev_action = 0.0
         self._last_action = 0.0
@@ -98,16 +123,31 @@ class Sim2RealEnv(gym.Env):
                                      self.base_seed, ep_id)
         self._prev_action = 0.0
         self._last_action = 0.0
+        self._hist_buffer = []
         obs = self._obs_at_current_bar()
         return obs, {"episode_id": ep_id}
 
     def _obs_at_current_bar(self) -> np.ndarray:
         r = self._runner
-        feats = compute_features(self.bars, r.t, r.position,
-                                 value_per_lot(r.cl[r.t], self.inst),
-                                 r.equity_at(r.cl[r.t]), self.sim.initial_cash_minor,
-                                 self._prev_action)
-        return np.array([feats[k] for k in FEATURES], dtype=np.float32)
+        compute = compute_features_v2 if self.feature_set == "v2" else compute_features
+        feats = compute(self.bars, r.t, r.position,
+                        value_per_lot(r.cl[r.t], self.inst),
+                        r.equity_at(r.cl[r.t]), self.sim.initial_cash_minor,
+                        self._prev_action)
+        x = np.array([feats[k] for k in self.feat_names], dtype=np.float32)
+        if self.history_length <= 0:
+            return x
+        # D1: sliding window over feature frames, sparsely sampled by stride,
+        # front-padded with the first frame until the buffer fills (paper-style).
+        self._hist_buffer.append(x)
+        stride = self.history_stride
+        if stride > 1:
+            window = self._hist_buffer[-self.history_length::stride]
+        else:
+            window = self._hist_buffer[-self.history_length:]
+        while len(window) < self.history_length:
+            window.insert(0, window[0] if window else x)
+        return np.concatenate(window, dtype=np.float32)
 
     def step(self, action):
         r = self._runner

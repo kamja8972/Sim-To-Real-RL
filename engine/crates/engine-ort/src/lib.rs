@@ -7,7 +7,7 @@
 //! bit-for-bit on f64 (population std via 2-pass algorithm).
 #![deny(missing_docs)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use engine_core::engine::{Obs, Policy};
@@ -15,6 +15,25 @@ use engine_core::types::Bars;
 use ort::environment::Environment;
 
 static ORT_ENV: OnceLock<Arc<Environment>> = OnceLock::new();
+
+thread_local! {
+    /// Per-thread session cache (D7): sessions are expensive to load and NOT
+    /// shareable across threads (`run` takes `&mut self`), so each rayon worker
+    /// keeps its own loaded sessions keyed by resolved model path.
+    static SESSION_CACHE: std::cell::RefCell<std::collections::HashMap<PathBuf, Arc<OnnxSession>>>
+        = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Returns a thread-cached session for the model file, loading on first use (D7).
+pub fn cached_session(onnx_path: &Path) -> Result<Arc<OnnxSession>, String> {
+    let key = onnx_path.to_path_buf();
+    if let Some(hit) = SESSION_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return Ok(hit);
+    }
+    let sess = Arc::new(OnnxSession::load_file(onnx_path)?);
+    SESSION_CACHE.with(|c| c.borrow_mut().insert(key, sess.clone()));
+    Ok(sess)
+}
 
 fn ort_env() -> Result<Arc<Environment>, String> {
     if let Some(e) = ORT_ENV.get() {
@@ -25,12 +44,12 @@ fn ort_env() -> Result<Arc<Environment>, String> {
     Ok(env)
 }
 
-/// ONNX Runtime session wrapper.
+/// ONNX Runtime session wrapper (thread-cached via [`cached_session`], D7).
 pub struct OnnxSession {
     /// Process-global ONNX Runtime environment (kept alive for the session).
     _env: Arc<Environment>,
-    /// Underlying ORT session.
-    session: ort::session::Session,
+    /// Underlying ORT session (guarded: `run` takes `&mut self`).
+    session: std::sync::Mutex<ort::session::Session>,
     /// Name of the single input tensor ("obs").
     input_name: String,
 }
@@ -54,15 +73,15 @@ impl OnnxSession {
             .first()
             .map(|i| i.name().to_string())
             .ok_or("model has no inputs")?;
-        Ok(OnnxSession { _env: env.into(), session, input_name })
+        Ok(OnnxSession { _env: env.into(), session: std::sync::Mutex::new(session), input_name })
     }
 
     /// obs: row-major [T x D] f32. Returns T action means.
-    pub fn infer_batch(&mut self, data: &[f32], rows: usize, dim: usize) -> Result<Vec<f32>, String> {
+    pub fn infer_batch(&self, data: &[f32], rows: usize, dim: usize) -> Result<Vec<f32>, String> {
         let tensor = ort::value::Tensor::from_array(([rows, dim], data.to_vec()))
             .map_err(|e| e.to_string())?;
-        let outputs = self
-            .session
+        let mut guarded = self.session.lock().map_err(|e| e.to_string())?;
+        let outputs = guarded
             .run(ort::inputs![self.input_name.as_str() => tensor])
             .map_err(|e| e.to_string())?;
         let out = outputs[0].try_extract_tensor::<f32>().map_err(|e| e.to_string())?;
@@ -114,10 +133,25 @@ pub fn compute_features(bars: &Bars, t: usize, position: i64, vpl: i64,
     ]
 }
 
+/// v2 order-book features appended to the base set (D5) — mirrors Python
+/// `compute_features_v2`: spread_bp, depth_imbalance.
+pub fn orderbook_features(bars: &Bars, t: usize) -> (f32, f32) {
+    let c = bars.close[t];
+    let (bb, ba) = (bars.best_bid[t], bars.best_ask[t]);
+    let spread_bp = if c > 0 && ba > bb { (ba - bb) as f64 / c as f64 * 10000.0 } else { 0.0 };
+    let total = bars.bid_size[t] + bars.ask_size[t];
+    let imb = if total > 0 {
+        (bars.bid_size[t] - bars.ask_size[t]) as f64 / total as f64
+    } else {
+        0.0
+    };
+    (spread_bp as f32, imb as f32)
+}
+
 /// Manifest-driven ONNX policy (deterministic-mean actor) with internal feature build.
 pub struct OnnxPolicy {
-    /// ORT session for policy.onnx.
-    sess: OnnxSession,
+    /// ORT session for policy.onnx (thread-cached, D7).
+    sess: Arc<OnnxSession>,
     /// Feature names in input order (from manifest).
     features: Vec<String>,
     /// Per-feature normalization means (from manifest).
@@ -132,6 +166,14 @@ pub struct OnnxPolicy {
     initial_cash: i64,
     /// Previous clamped action (feature "prev_action").
     prev_action: f64,
+    /// D1 history: raw feature frames (pre-normalization), newest last.
+    hist: Vec<Vec<f32>>,
+    /// History window length from manifest (0 = single frame).
+    hist_len: usize,
+    /// History stride from manifest.
+    hist_stride: usize,
+    /// Whether the feature set includes v2 order-book features.
+    has_v2: bool,
 }
 
 impl OnnxPolicy {
@@ -152,8 +194,14 @@ impl OnnxPolicy {
         let std: Vec<f32> = m["normalization"]["std"].as_array()
             .ok_or("manifest normalization.std")?
             .iter().map(|v| v.as_f64().unwrap_or(1.0) as f32).collect();
-        let sess = OnnxSession::load(model_dir)?;
-        Ok(OnnxPolicy { sess, features, mean, std, bars, tick_mul, initial_cash, prev_action: 0.0 })
+        let hist_len = m["history_length"].as_u64().unwrap_or(0) as usize;
+        let hist_stride = m["history_stride"].as_u64().unwrap_or(1).max(1) as usize;
+        let has_v2 = features.iter().any(|f| f == "spread_bp" || f == "depth_imbalance");
+        let sess = cached_session(&model_dir.join("policy.onnx"))?;
+        Ok(OnnxPolicy {
+            sess, features, mean, std, bars, tick_mul, initial_cash,
+            prev_action: 0.0, hist: Vec::new(), hist_len, hist_stride, has_v2,
+        })
     }
 
     fn feature_value(&self, name: &str, obs: &Obs, comp: &[f64; 7]) -> f64 {
@@ -173,6 +221,8 @@ impl OnnxPolicy {
             "initial_cash" => obs.initial_cash as f64,
             "dd_now_bp" => obs.dd_now_bp,
             "volume" => obs.volume,
+            "spread_bp" => orderbook_features(&self.bars, obs.t as usize).0 as f64,
+            "depth_imbalance" => orderbook_features(&self.bars, obs.t as usize).1 as f64,
             other => panic!("unknown feature: {}", other),
         }
     }
@@ -184,12 +234,35 @@ impl Policy for OnnxPolicy {
         let vpl = (obs.close_tick as i64) * self.tick_mul;
         let comp = compute_features(&self.bars, t, obs.position, vpl,
                                     obs.equity, self.initial_cash, self.prev_action);
-        let mut x = Vec::with_capacity(self.features.len());
-        for (i, name) in self.features.iter().enumerate() {
+        let mut x_raw = Vec::with_capacity(self.features.len());
+        for name in self.features.iter() {
             let raw = self.feature_value(name, obs, &comp) as f32;
-            x.push((raw - self.mean[i]) / self.std[i]);
+            x_raw.push(raw);
         }
-        let out = self.sess.infer_batch(&x, 1, x.len()).expect("ort infer failed");
+        self.hist.push(x_raw.clone());
+        // D1: sliding window sparsely sampled by stride, front-padded until full
+        // (mirrors Python env + OnnxPolicy window logic exactly).
+        let arr: Vec<f32> = if self.hist_len > 0 {
+            let n = self.hist.len();
+            let mut window: Vec<Vec<f32>> = if self.hist_stride > 1 {
+                (0..n).rev().step_by(self.hist_stride).take(self.hist_len)
+                    .map(|i| self.hist[i].clone()).collect()
+            } else {
+                self.hist[n.saturating_sub(self.hist_len)..].to_vec()
+            };
+            window.reverse();
+            while window.len() < self.hist_len {
+                let first = window.first().cloned().unwrap_or_else(|| x_raw.clone());
+                window.insert(0, first);
+            }
+            window.into_iter().flatten().collect()
+        } else {
+            x_raw
+        };
+        let dim = arr.len();
+        let x: Vec<f32> = arr.iter().enumerate()
+            .map(|(i, v)| (v - self.mean[i]) / self.std[i]).collect();
+        let out = self.sess.infer_batch(&x, 1, dim).expect("ort infer failed");
         let a = out[0] as f64;
         let a = a.clamp(-1.0, 1.0);
         self.prev_action = a;

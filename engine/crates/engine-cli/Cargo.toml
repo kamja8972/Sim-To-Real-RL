@@ -13,4 +13,6 @@ engine-io = { path = "../engine-io" }
 engine-mc = { path = "../engine-mc" }
 engine-ort = { path = "../engine-ort" }
 clap = { workspace = true }
+toml = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,0 +1,14 @@
+schema_version = 1
+
+[[sleeve]]
+config = "configs/sim_l0_standard.toml"
+policy = "models/ppo_v1"
+seed = 42
+episodes = 300
+weight = 0.6
+
+[[sleeve]]
+config = "configs/sim_l1_rand_tiny.toml"
+seed = 43
+episodes = 300
+weight = 0.4

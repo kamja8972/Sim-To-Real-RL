@@ -61,6 +61,14 @@ def main(argv: list[str] | None = None) -> int:
     exm.add_argument("--rand", default="configs/randomization.toml")
     exm.add_argument("--episodes", type=int, default=50)
     exm.add_argument("--out", default="models/exec_v1")
+    col = sub.add_parser("collect", help="D6: append live fills.csv into the cumulative fill log")
+    col.add_argument("--fills", required=True)
+    col.add_argument("--log", default="data/live/fills_log.parquet")
+    col.add_argument("--source", default="live")
+    ret = sub.add_parser("retrain-exec", help="D6: retrain the execution model from real fills")
+    ret.add_argument("--log", default="data/live/fills_log.parquet")
+    ret.add_argument("--config", default="configs/sim_l0_tiny.toml")
+    ret.add_argument("--out", default="models/exec_v2_live")
     t3p = sub.add_parser("t3", help="ONNX policy parity: Python vs Rust")
     t3p.add_argument("--model-dir", default="models/ppo_v1")
     t3p.add_argument("--config", default="configs/sim_l0_tiny.toml")
@@ -108,6 +116,18 @@ def main(argv: list[str] | None = None) -> int:
         print("COLLECT", meta)
         stats = train_exec_model(X, Y, _abs(args.out))
         print("EXEC_STATS", stats)
+        return 0
+
+    if args.cmd == "collect":
+        from qtresearch.execmodel.ingest import collect_fills
+        n = collect_fills(_abs(args.fills), _abs(args.log), source=args.source)
+        print(f"appended {n} fills -> {args.log}")
+        return 0
+
+    if args.cmd == "retrain-exec":
+        from qtresearch.execmodel.ingest import train_from_fill_log
+        stats = train_from_fill_log(_abs(args.log), _abs(args.config), _abs(args.out))
+        print("RETRAIN_STATS", json.dumps(stats, indent=2))
         return 0
 
     if args.cmd == "t3":

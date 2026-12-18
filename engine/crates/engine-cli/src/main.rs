@@ -32,6 +32,16 @@ enum Cmd {
         #[arg(long)] obs: PathBuf,
         #[arg(long)] out: PathBuf,
     },
+    /// D3: run multiple single-asset sleeves and aggregate a portfolio report.
+    Portfolio {
+        #[arg(long)] plan: PathBuf,
+        #[arg(long)] out_dir: PathBuf,
+    },
+    /// Aggregate an episodes.parquet into a markdown report (D9).
+    Report {
+        #[arg(long)] episodes: PathBuf,
+        #[arg(long)] out: PathBuf,
+    },
     /// Run a Monte Carlo batch and write report.
     Mc {
         #[arg(long)] config: PathBuf,
@@ -40,6 +50,95 @@ enum Cmd {
         #[arg(long, default_value = "1000")] episodes: usize,
         #[arg(long)] out_dir: PathBuf,
     },
+}
+
+
+/// D3 portfolio plan: [[sleeve]] entries with config/policy/seed/episodes/weight.
+#[derive(serde::Deserialize)]
+struct PortfolioPlan {
+    #[serde(default = "default_plan_version")]
+    schema_version: i64,
+    sleeve: Vec<Sleeve>,
+}
+
+fn default_plan_version() -> i64 { 1 }
+
+#[derive(serde::Deserialize)]
+struct Sleeve {
+    config: String,
+    #[serde(default)]
+    policy: Option<String>,
+    #[serde(default = "default_seed")]
+    seed: u64,
+    #[serde(default = "default_episodes")]
+    episodes: usize,
+    #[serde(default = "default_weight")]
+    weight: f64,
+}
+
+fn default_seed() -> u64 { 42 }
+fn default_episodes() -> usize { 1000 }
+fn default_weight() -> f64 { 1.0 }
+
+fn run_portfolio(plan_path: &std::path::Path, out_dir: &std::path::Path) -> Result<(), String> {
+    use std::sync::Arc;
+    let raw = std::fs::read_to_string(plan_path).map_err(|e| e.to_string())?;
+    let plan: PortfolioPlan = toml::from_str(&raw).map_err(|e| format!("plan toml: {}", e))?;
+    if plan.sleeve.is_empty() {
+        return Err("plan has no sleeves".into());
+    }
+    let repo_root = plan_path.ancestors().nth(2)
+        .ok_or("cannot resolve repo root")?.to_path_buf();
+    std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+
+    let mut sleeve_means: Vec<f64> = Vec::new();
+    let mut report = String::from("# Portfolio Report\n\n| sleeve | config | weight | episodes | mean return (bp) | sharpe | survival |\n|---|---|---|---|---|---|---|\n");
+    for (i, sleeve) in plan.sleeve.iter().enumerate() {
+        let cfg_path = if std::path::Path::new(&sleeve.config).is_absolute() {
+            std::path::PathBuf::from(&sleeve.config)
+        } else { repo_root.join(&sleeve.config) };
+        let sim = engine_io::config::load_sim_config(&cfg_path)?;
+        let rand = engine_io::config::load_randomization(&cfg_path.with_file_name("randomization.toml"))?;
+        let data_dir = if std::path::Path::new(&sim.data_dir).is_absolute() {
+            std::path::Path::new(&sim.data_dir).to_path_buf()
+        } else { repo_root.join(&sim.data_dir) };
+        let bars = engine_io::load::load_bars(&data_dir, sim.instrument_id)?;
+        let instruments = engine_io::load::load_instruments(&data_dir)?;
+        let inst = instruments.into_iter().find(|i| i.instrument_id == sim.instrument_id)
+            .ok_or("instrument not found")?;
+        // policy override: plan-specified bundle replaces config policy type
+        let mut sim = sim;
+        if let Some(pol) = &sleeve.policy {
+            sim.policy.kind = "onnx".to_string();
+            sim.policy.path = pol.clone();
+        }
+        let summaries = engine_mc::run_monte_carlo(&bars, &inst, &sim, &rand,
+                                                   sleeve.seed, sleeve.episodes, &repo_root);
+        let rep = engine_mc::aggregate(&summaries);
+        sleeve_means.push(rep.mean_return_bp);
+        report.push_str(&format!("| {} | {} | {:.3} | {} | {:.2} | {:.3} | {:.4} |\n",
+            i, sleeve.config, sleeve.weight, rep.n_episodes,
+            rep.mean_return_bp, rep.mean_sharpe, rep.survival_rate));
+        let sleeve_dir = out_dir.join(format!("sleeve_{}", i));
+        std::fs::create_dir_all(&sleeve_dir).map_err(|e| e.to_string())?;
+        engine_mc::write_summaries_parquet(&sleeve_dir.join("episodes.parquet"), &summaries)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(sleeve_dir.join("report.md"), engine_mc::report_markdown(&rep))
+            .map_err(|e| e.to_string())?;
+    }
+    // weighted combination + cross-sleeve correlation is reported at the mean level (v2 scope)
+    let total_w: f64 = plan.sleeve.iter().map(|s| s.weight).sum();
+    let weighted_mean = sleeve_means.iter().zip(plan.sleeve.iter())
+        .map(|(m, s)| m * s.weight).sum::<f64>() / total_w.max(1e-12);
+    report.push_str(&format!("\n- weighted mean return: {:.2} bp (total weight {:.3})\n", weighted_mean, total_w));
+    std::fs::write(out_dir.join("portfolio.md"), &report).map_err(|e| e.to_string())?;
+    println!("{}", report);
+    Ok(())
+}
+
+fn run_portfolio_entry(plan_path: &std::path::Path, out_dir: &std::path::Path) {
+    run_portfolio(plan_path, out_dir)
+        .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); });
 }
 
 fn resolve_data_dir(sim: &engine_core::types::SimConfig, config_path: &PathBuf) -> PathBuf {
@@ -130,11 +229,22 @@ fn main() {
             let dim = v["dim"].as_u64().unwrap() as usize;
             let data: Vec<f32> = v["data"].as_array().unwrap()
                 .iter().map(|x| x.as_f64().unwrap() as f32).collect();
-            let actions = sess.infer_batch(&data, rows, dim)
-                .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); });
+            let actions: Vec<f32> = sess.infer_batch(&data, rows, dim)
+                .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); })
+                .into_iter().map(|a| a.clamp(-1.0, 1.0)).collect();
             let out_json = serde_json::json!({ "rows": actions.len(), "data": actions });
             std::fs::write(&out, serde_json::to_string_pretty(&out_json).unwrap()).unwrap();
             println!("wrote {} actions to {:?}", actions.len(), out);
+        }
+        Cmd::Portfolio { plan, out_dir } => {
+            run_portfolio_entry(&plan, &out_dir);
+        }
+        Cmd::Report { episodes, out } => {
+            let summaries = engine_mc::read_summaries_parquet(&episodes)
+                .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); });
+            let report = engine_mc::aggregate(&summaries);
+            std::fs::write(&out, engine_mc::report_markdown(&report)).unwrap();
+            println!("wrote {} from {} episodes", out.display(), summaries.len());
         }
         Cmd::Mc { config, randomization, seed, episodes, out_dir } => {
             let (bars, inst, sim, rand) = load_case_inputs(&config, &randomization)
@@ -149,6 +259,8 @@ fn main() {
             std::fs::write(out_dir.join("report.md"), engine_mc::report_markdown(&report)).unwrap();
             let json = serde_json::to_string_pretty(&summaries).unwrap();
             std::fs::write(out_dir.join("episodes.json"), json).unwrap();
+            engine_mc::write_summaries_parquet(&out_dir.join("episodes.parquet"), &summaries)
+                .unwrap_or_else(|e| eprintln!("parquet write: {}", e));
             println!("{}", engine_mc::report_markdown(&report));
             println!("elapsed: {:.2}s ({} episodes, {:.0} eps/s)",
                      elapsed.as_secs_f64(), episodes, episodes as f64 / elapsed.as_secs_f64());

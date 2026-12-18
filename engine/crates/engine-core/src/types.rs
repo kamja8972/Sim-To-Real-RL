@@ -131,7 +131,18 @@ pub struct ExecCfg {
     /// Path to the ONNX execution model (L2 only); directory or file.
     #[serde(default)]
     pub exec_model_path: String,
+    /// Order type: "market" (default) | "limit" (D2/v1.2).
+    #[serde(default)]
+    pub order_type: String,
+    /// Limit-price offset in ticks (buy: -offset, sell: +offset).
+    #[serde(default)]
+    pub limit_offset_ticks: i64,
+    /// Max fill per bar as fraction of bar volume (0 < r <= 1).
+    #[serde(default = "default_participation")]
+    pub participation_rate: f64,
 }
+
+fn default_participation() -> f64 { 1.0 }
 
 /// Policy selection block of sim_config.toml.
 #[derive(Debug, Clone, Deserialize)]

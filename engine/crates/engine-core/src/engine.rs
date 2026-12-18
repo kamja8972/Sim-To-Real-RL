@@ -55,6 +55,8 @@ pub struct Order {
     pub fee: i64,
     /// Intended target position when the order was created (keep-pending rule).
     pub intended_q_star: i64,
+    /// Next bar index to scan for fills (partial fills, D2).
+    pub last_scan_bar: usize,
     /// Drawn latency (nanoseconds).
     pub latency_ns: i64,
     /// Drawn adverse gap (ticks; 0 when not triggered).
@@ -393,12 +395,14 @@ pub fn run_episode(
     let fill_model = sim.exec.fill_model.clone();
 
     let mut orders: Vec<Order> = Vec::new();
-    let mut pending_id: Option<i64> = None;
+    let mut pending_ids: Vec<i64> = Vec::new();
     let mut trades: Vec<Trade> = Vec::new();
     let mut equity_curve: Vec<(i64, i64)> = Vec::new();
     let mut next_order_id: i64 = 1;
     let mut terminated_reason = "end_of_data".to_string();
     let mut n_rejected: usize = 0;
+    let mut last_fee: i64 = 0;
+    let mut last_dq_exec: i64 = 0;
     let mut n_clamped: usize = 0;
     let mut bar_returns: Vec<f64> = Vec::new();
     let mut prev_equity = sim.initial_cash_minor;
@@ -410,7 +414,7 @@ pub fn run_episode(
         let vpl_t = close_t * tick_size * lot_size * contract;
         let ts_send = ts[t] + bar_dur - 1;
 
-        // --- E3.2: fills ---
+        // --- E3.2: fills (v1.2: queue, limit orders, partial fills) ---
         if vol_values.is_some() {
             let u = rng.next_f64();
             if u < vol_switch_prob {
@@ -419,94 +423,117 @@ pub fn run_episode(
             }
         }
 
-        let process_pending = pending_id
-            .and_then(|pid| orders.iter().find(|o| o.order_id == pid))
-            .map(|p| p.status == "pending")
-            .unwrap_or(false);
-        if process_pending {
-        let pid = pending_id.unwrap();
-        if let Some(p) = orders.iter_mut().find(|o| o.order_id == pid) {
-            if !p.draws_done {
+        let order_type = sim.exec.order_type.clone();
+        let rate = sim.exec.participation_rate;
+        let limit_off = sim.exec.limit_offset_ticks;
+
+        // Single pass over pending queue: draw then fill scan per order (§E8).
+        let ids_snapshot: Vec<i64> = pending_ids.clone();
+        for &pid in &ids_snapshot {
+            let idx = match orders.iter().position(|o| o.order_id == pid) { Some(i) => i, None => continue };
+            let is_pending = orders[idx].status == "pending";
+            if !is_pending { continue; }
+            if !orders[idx].draws_done {
                 if let Some(rand) = rand {
                     if let Some(s) = &rand.scenarios {
                         if let Some(d) = s.get("latency_ns") {
-                            p.latency_ns = rng.uniform_int(d.low.unwrap() as i64, d.high.unwrap() as i64);
+                            orders[idx].latency_ns = rng.uniform_int(d.low.unwrap() as i64, d.high.unwrap() as i64);
                         }
                     }
                 }
-                let gu = rng.next_f64();
-                if gu < gap_prob && gap_max_ticks > 0 {
-                    p.gap_ticks = rng.uniform_int(1, gap_max_ticks);
+                if order_type == "market" {
+                    let gu = rng.next_f64();
+                    if gu < gap_prob && gap_max_ticks > 0 {
+                        orders[idx].gap_ticks = rng.uniform_int(1, gap_max_ticks);
+                    }
+                    orders[idx].slip_noise_z = rng.next_gauss();
                 }
-                p.slip_noise_z = rng.next_gauss();
-                p.draws_done = true;
+                orders[idx].draws_done = true;
             }
-            let ts_fill = p.ts_send + p.latency_ns;
-            let mut j = p.send_bar + 1;
-            while j < n && ts[j] < ts_fill {
-                j += 1;
+            let remaining = orders[idx].qty_requested - orders[idx].qty_filled;
+            if remaining <= 0 { continue; }
+            let send_bar = orders[idx].send_bar;
+            let side = orders[idx].side.clone();
+            let qty_req = orders[idx].qty_requested;
+            let px_req = orders[idx].px_requested;
+            let ts_send = orders[idx].ts_send;
+            let last_scan = orders[idx].last_scan_bar;
+            let ts_fill_target = ts_send + orders[idx].latency_ns;
+            let j0 = {
+                let mut j = send_bar + 1;
+                while j < n && ts[j] < ts_fill_target { j += 1; }
+                j
+            };
+            if j0 >= n {
+                orders[idx].status = "cancelled".to_string();
+                orders[idx].reason = "beyond_data".to_string();
+                continue;
             }
-            if j >= n {
-                p.status = "cancelled".to_string();
-                p.reason = "beyond_data".to_string();
-            } else if j <= t {
-                let base = op[t];
-                let slip_fill = match fill_model.as_str() {
-                    "L0" => {
-                        let slip_raw = slip_ticks + p.gap_ticks as f64
-                            + p.slip_noise_z * noise_std * vol_mult;
-                        (slip_raw + 0.5).floor().max(0.0) as i64
-                    }
-                    "L1" => {
-                        let lo = p.send_bar.saturating_sub(19);
-                        let cnt = (p.send_bar + 1 - lo) as f64;
-                        let sum_v: i64 = vol[lo..p.send_bar + 1].iter().sum();
-                        let adv = sum_v as f64 / cnt;
-                        let imp = if adv > 0.0 { impact_lambda * (p.qty_requested as f64 / adv) } else { 0.0 };
-                        let slip_raw = slip_ticks + p.gap_ticks as f64 + imp
-                            + p.slip_noise_z * noise_std * vol_mult;
-                        (slip_raw + 0.5).floor().max(0.0) as i64
-                    }
-                    "L2" => {
-                        let feats = features_at_fill(bars, t, p.qty_requested, inst, vol_mult, slip_ticks);
-                        let pred = (l2.as_mut().expect("L2 fill model requires exec model closure"))(&feats);
-                        (pred + 0.5).floor().max(0.0) as i64
-                    }
-                    _ => panic!("unknown fill model"),
-                };
-                let sgn: i64 = if p.side == "buy" { 1 } else { -1 };
-                p.px_filled = base + sgn * slip_fill;
-                let unit_minor = p.px_filled * tick_size * lot_size * contract;
-                p.qty_filled = p.qty_requested;
-                p.ts_fill = ts_fill;
-                let notional = unit_minor * p.qty_filled;
-                p.fee = round_half_away_pos(fee_rate_bps * fee_mult * notional as f64 / 10000.0);
+            let scan_start = last_scan.max(j0);
+            let sgn: i64 = if side == "buy" { 1 } else { -1 };
+            for k in scan_start..=t {
+                if k >= n { break; }
+                let fill_px: i64;
+                if order_type == "limit" {
+                    let limit_px = if side == "buy" { px_req - limit_off } else { px_req + limit_off };
+                    let ok = if side == "buy" { bars.low[k] <= limit_px } else { bars.high[k] >= limit_px };
+                    if !ok { continue; }
+                    fill_px = limit_px;
+                } else {
+                    let base = op[k];
+                    let slip_fill = match fill_model.as_str() {
+                        "L0" => {
+                            let slip_raw = slip_ticks + orders[idx].gap_ticks as f64
+                                + orders[idx].slip_noise_z * noise_std * vol_mult;
+                            (slip_raw + 0.5).floor().max(0.0) as i64
+                        }
+                        "L1" => {
+                            let lo = send_bar.saturating_sub(19);
+                            let cnt = (send_bar + 1 - lo) as f64;
+                            let sum_v: i64 = vol[lo..send_bar + 1].iter().sum();
+                            let adv = sum_v as f64 / cnt;
+                            let imp = if adv > 0.0 { impact_lambda * (qty_req as f64 / adv) } else { 0.0 };
+                            let slip_raw = slip_ticks + orders[idx].gap_ticks as f64 + imp
+                                + orders[idx].slip_noise_z * noise_std * vol_mult;
+                            (slip_raw + 0.5).floor().max(0.0) as i64
+                        }
+                        "L2" => {
+                            let feats = features_at_fill(bars, k, qty_req, inst, vol_mult, slip_ticks);
+                            let pred = (l2.as_mut().expect("L2 requires exec model closure"))(&feats);
+                            (pred + 0.5).floor().max(0.0) as i64
+                        }
+                        _ => panic!("unknown fill model"),
+                    };
+                    fill_px = base + sgn * slip_fill;
+                }
+                let cap = (rate * vol[k] as f64).floor() as i64;
+                let fill_qty = remaining.min(cap);
+                if fill_qty <= 0 { continue; }
+                let unit_minor = fill_px * tick_size * lot_size * contract;
+                let notional = unit_minor * fill_qty;
+                let fee = round_half_away_pos(fee_rate_bps * fee_mult * notional as f64 / 10000.0);
                 cash -= sgn * notional;
-                cash -= p.fee;
-                position += sgn * p.qty_filled;
-                p.status = "filled".to_string();
+                cash -= fee;
+                position += sgn * fill_qty;
+                let o = &mut orders[idx];
+                o.qty_filled += fill_qty;
+                o.px_filled = fill_px;
+                o.ts_fill = if order_type == "limit" { ts[k] + bar_dur - 1 } else { ts_fill_target };
+                o.fee += fee;
+                o.status = if o.qty_filled >= o.qty_requested { "filled".to_string() } else { o.status.clone() };
+                o.last_scan_bar = t + 1;
                 trades.push(Trade {
-                    order_id: p.order_id,
-                    ts_send: p.ts_send,
-                    ts_fill: p.ts_fill,
-                    side: p.side.clone(),
-                    qty_requested: p.qty_requested,
-                    qty_filled: p.qty_filled,
-                    px_requested: p.px_requested,
-                    px_filled: p.px_filled,
-                    fee: p.fee,
+                    order_id: o.order_id, ts_send: o.ts_send, ts_fill: o.ts_fill,
+                    side: o.side.clone(), qty_requested: fill_qty, qty_filled: fill_qty,
+                    px_requested: o.px_requested, px_filled: o.px_filled, fee,
                     liquidity: "taker".to_string(),
                 });
             }
         }
-        if pending_id
-            .and_then(|pid| orders.iter().find(|o| o.order_id == pid))
-            .map(|p| p.status == "filled")
-            .unwrap_or(false)
-        {
-            pending_id = None;
-        }
-        }
+        pending_ids.retain(|&pid| {
+            orders.iter().find(|o| o.order_id == pid)
+                .map(|p| p.status == "pending").unwrap_or(false)
+        });
 
         // --- E3.3/4: observation + policy ---
         let mut a = 0.0f64;
@@ -547,6 +574,8 @@ pub fn run_episode(
                     px_filled: 0,
                     fee: 0,
                     intended_q_star: 0,
+                    last_scan_bar: t,
+
                     latency_ns: 0,
                     gap_ticks: 0,
                     slip_noise_z: 0.0,
@@ -561,10 +590,11 @@ pub fn run_episode(
                 q_star = trunc_toward_zero((a * v_max as f64) / vpl_t as f64);
             }
             let dq = q_star - position;
-            let keep_pending = pending_id
-                .and_then(|pid| orders.iter().find(|o| o.order_id == pid))
-                .map(|p| p.status == "pending" && p.intended_q_star == q_star)
-                .unwrap_or(false);
+            let keep_pending = pending_ids.iter().any(|&pid| {
+                orders.iter().find(|o| o.order_id == pid)
+                    .map(|p| p.status == "pending" && p.intended_q_star == q_star)
+                    .unwrap_or(false)
+            });
             if dq != 0 && !keep_pending {
                 let side = if dq > 0 { "buy" } else { "sell" }.to_string();
                 let o = Order {
@@ -581,6 +611,7 @@ pub fn run_episode(
                     px_filled: 0,
                     fee: 0,
                     intended_q_star: q_star,
+                    last_scan_bar: t,
                     latency_ns: 0,
                     gap_ticks: 0,
                     slip_noise_z: 0.0,
@@ -593,15 +624,18 @@ pub fn run_episode(
 
         // replace rule: at most one pending order
         if order_created.is_some() {
-            if let Some(pid) = pending_id {
+            for pid in pending_ids.clone() {
                 if let Some(p) = orders.iter_mut().find(|o| o.order_id == pid) {
-                    if p.status == "pending" {
+                    if p.status == "pending" && p.intended_q_star != q_star {
                         p.status = "cancelled".to_string();
                         p.reason = "replaced".to_string();
                     }
                 }
             }
-            pending_id = None;
+            pending_ids.retain(|&pid| {
+                orders.iter().find(|o| o.order_id == pid)
+                    .map(|p| p.status == "pending").unwrap_or(false)
+            });
         }
 
         // --- E3.6: risk layer (post-fill ledger) ---
@@ -629,14 +663,11 @@ pub fn run_episode(
                     n_clamped += 1;
                 }
                 if o.side == "buy" && o.qty_requested > 0 {
-                    let reserved = match pending_id
-                        .and_then(|pid| orders.iter().find(|o| o.order_id == pid))
-                    {
-                        Some(p) if p.status == "pending" && p.side == "buy" => {
-                            p.qty_requested * value_per_lot(p.px_requested, inst)
-                        }
-                        _ => 0,
-                    };
+                    let reserved: i64 = pending_ids.iter()
+                        .filter_map(|&pid| orders.iter().find(|o| o.order_id == pid))
+                        .filter(|p| p.status == "pending" && p.side == "buy")
+                        .map(|p| p.qty_requested * value_per_lot(p.px_requested, inst))
+                        .sum();
                     let available = cash - reserved;
                     let affordable = if vpl_t > 0 { trunc_toward_zero(available as f64 / vpl_t as f64) } else { 0 };
                     if o.qty_requested > affordable {
@@ -656,7 +687,9 @@ pub fn run_episode(
                     o.status = "pending".to_string();
                 }
             }
-            pending_id = if o.status == "pending" { Some(o.order_id) } else { None };
+            if o.status == "pending" {
+                pending_ids.push(o.order_id);
+            }
             orders.push(o);
         }
 
@@ -701,7 +734,7 @@ pub fn run_episode(
         }
     }
 
-    if let Some(pid) = pending_id {
+    for &pid in &pending_ids {
         if let Some(p) = orders.iter_mut().find(|o| o.order_id == pid) {
             if p.status == "pending" {
                 p.status = "cancelled".to_string();

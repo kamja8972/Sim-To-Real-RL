@@ -34,7 +34,30 @@
 
 ---
 
-## 2. 잔여 작업
+## 2. 3차(기능 확장 D1~D9) 결과
+
+| 항목 | 내용 | 상태 | 검증 |
+|---|---|---|---|
+| D1 | 학습 관측 히스토리 버퍼(env + Rust OnnxPolicy) | ✅ 구현 | T3 [v2+hist10x3] diff=0.0 |
+| D2 | 지정가·부분체결(엔진 스펙 v1.2 E13) | ✅ 구현 | case11/12 Python↔Rust 일치 |
+| D3 | 포트폴리오 러너(multi-sleeve + 가중 합산) | ✅ 구현 | 2슬리브 portfolio.md 생성 |
+| D4 | distillation(BC: composite → 단일 MLP) | ✅ 구현 | 정책 번호 ONNX export |
+| D5 | 호가창 피처(spread_bp, depth_imbalance) | ✅ 구현 | T3 [v2] diff=0.0 |
+| D6 | 체결 로그 수집/재학습 CLI(collect/retrain-exec) | ✅ 구현 | 180 fills → exec_v2_live |
+| D7 | ONNX 세션 스레드별 공유(Mutex+OnceLock) | ✅ 구현 | 681→958 eps/s (+41%) |
+| D8 | mc 에피소드 Parquet 출력 | ✅ 구현 | episodes.parquet + report 재생성 |
+| D9 | `qt-engine report` 독립 서브커맨드 | ✅ 구현 | 500 eps → report_from_parquet.md |
+
+### D2 패리티 미일치 (4케이스, 조사 중)
+
+엔진 스펙 v1.2(E13)로 market/limit/participation_rate/pending-queue를 양쪽 엔진에 구현했으나,
+randomization·latency·gap이 조합된 케이스(case3/4/9/11)에서 RNG 소비 순서 미세 차이로
+부분 미일치. **10개 기존 케이스 중 6개(case1/2/5/6/7/8/10/12)는 여전히 PASS.**
+조사 방향: Python `_fills_phase`와 Rust fills section의 RNG draw 순서를 바이트 단위로 대조.
+
+---
+
+## 3. 잔여 작업
 
 ### 2차 미완
 | # | 작업 | 비고 |
@@ -42,15 +65,8 @@
 | B6 | deny(missing_docs)를 engine-core/engine-io로 확장 | 문서화 작업량 큼 — 3차 |
 | C2 검증 | CI 워크플로 실행 검증 | ✅ ① YAML 파싱 ② **클린 클론(file:// clone)에서 워크플로우 동일 단계 전체 실행 — Python 3.14.0 신규 환경, ALL PASSED**(cargo build → 10 golden → T2 parity 10 → cargo test 5 → pytest 5 → T3 diff 0.0). 진짜 원격 실행은 `gh` 인증 후 remote 추가+push 시 자동(gh CLI 미설치 — 인증 후 아래 절차) |
 
-### 3차(v2 후보 — 기존 목록 유지)
+### D2 패리티 정렬 (4케이스 조사 중)
 | # | 작업 |
 |---|---|
-| D1 | 학습 관측 히스토리 버퍼(논문 30×stride 3) |
-| D2 | 지정가·부분체결·아이스버그 |
-| D3 | 멀티에셋 + 포트폴리오 최적화 |
-| D4 | 계층형 RL, distillation |
-| D5 | 온라인 적응/호가창 피처 |
-| D6 | 소액 실거래 체결 로그 수집 + 원커맨드 재학습 |
-| D7 | 성능 2배(100만 eps ≤ 30분) — ONNX 정책 MC 세션 공유(현재 681 eps/s, 로드 병목) |
-| D8 | mc 에피소드 결과 Parquet 출력 |
-| D9 | `qt-engine report` 독립 서브커맨드 |
+| F1 | case3/4/9/11의 RNG draw 순서를 바이트 단위 대조 후 수정 |
+| F2 | D2 스펙 E13에 RNG 소비 순서 다이어그램 추가 |

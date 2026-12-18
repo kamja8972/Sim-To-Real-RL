@@ -159,3 +159,128 @@ pub fn report_markdown(rep: &McReport) -> String {
         rep.mean_sharpe, rep.bankruptcies, rep.dd_terminations, rep.mean_trades,
         rep.total_fees_minor)
 }
+
+/// Writes episode summaries as Parquet (D8: column names == Summary field names).
+pub fn write_summaries_parquet(
+    path: &std::path::Path,
+    summaries: &[engine_core::engine::Summary],
+) -> Result<(), String> {
+    use arrow::array::{
+        BooleanArray, Float64Array, Int64Array, StringArray, UInt64Array,
+    };
+    use arrow::datatypes::{DataType, Field, Schema};
+    use std::sync::Arc;
+
+    let schema = Schema::new(vec![
+        Field::new("pnl_minor", DataType::Int64, false),
+        Field::new("return_bp", DataType::Float64, false),
+        Field::new("max_drawdown_bp", DataType::Float64, false),
+        Field::new("n_trades", DataType::Int64, false),
+        Field::new("turnover_lots", DataType::Int64, false),
+        Field::new("fees_minor", DataType::Int64, false),
+        Field::new("survived", DataType::Boolean, false),
+        Field::new("terminated_reason", DataType::Utf8, false),
+        Field::new("sharpe_est", DataType::Float64, false),
+        Field::new("latency_p50_ns", DataType::Float64, false),
+        Field::new("latency_p95_ns", DataType::Float64, false),
+        Field::new("seed", DataType::UInt64, false),
+        Field::new("episode_id", DataType::Int64, false),
+        Field::new("n_bars", DataType::Int64, false),
+        Field::new("n_orders", DataType::Int64, false),
+        Field::new("n_rejected", DataType::Int64, false),
+        Field::new("n_risk_clamped", DataType::Int64, false),
+    ]);
+    let arrays: Vec<Arc<dyn arrow::array::Array>> = vec![
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.pnl_minor))),
+        Arc::new(Float64Array::from_iter_values(summaries.iter().map(|s| s.return_bp))),
+        Arc::new(Float64Array::from_iter_values(summaries.iter().map(|s| s.max_drawdown_bp))),
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.n_trades as i64))),
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.turnover_lots))),
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.fees_minor))),
+        Arc::new(BooleanArray::from_iter(summaries.iter().map(|s| Some(s.survived)))),
+        Arc::new(StringArray::from_iter_values(
+            summaries.iter().map(|s| s.terminated_reason.as_str()),
+        )),
+        Arc::new(Float64Array::from_iter_values(summaries.iter().map(|s| s.sharpe_est))),
+        Arc::new(Float64Array::from_iter_values(summaries.iter().map(|s| s.latency_p50_ns))),
+        Arc::new(Float64Array::from_iter_values(summaries.iter().map(|s| s.latency_p95_ns))),
+        Arc::new(UInt64Array::from_iter_values(summaries.iter().map(|s| s.seed))),
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.episode_id))),
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.n_bars as i64))),
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.n_orders as i64))),
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.n_rejected as i64))),
+        Arc::new(Int64Array::from_iter_values(summaries.iter().map(|s| s.n_risk_clamped as i64))),
+    ];
+    let batch = arrow::record_batch::RecordBatch::try_new(Arc::new(schema), arrays)
+        .map_err(|e| e.to_string())?;
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    use parquet::arrow::ArrowWriter;
+    let mut writer = ArrowWriter::try_new(file, batch.schema(), None)
+        .map_err(|e| e.to_string())?;
+    writer.write(&batch).map_err(|e| e.to_string())?;
+    writer.close().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Reads episode summaries back from Parquet (for the report subcommand).
+pub fn read_summaries_parquet(path: &std::path::Path) -> Result<Vec<engine_core::engine::Summary>, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())?;
+    use std::sync::Arc;
+    use arrow::array::{Array, BooleanArray, Float64Array, Int64Array, StringArray, UInt64Array};
+    let mut out = Vec::new();
+    for batch in reader {
+        let batch = batch.map_err(|e| e.to_string())?;
+        let g_i64 = |name: &str| -> i64 {
+            batch.column_by_name(name).unwrap()
+                .as_any().downcast_ref::<Int64Array>().unwrap().value(0)
+        };
+        let n = batch.num_rows();
+        let col = |name: &str| -> &Arc<dyn Array> {
+            batch.column_by_name(name).unwrap()
+        };
+        let pnl = col("pnl_minor").as_any().downcast_ref::<Int64Array>().unwrap();
+        let ret = col("return_bp").as_any().downcast_ref::<Float64Array>().unwrap();
+        let dd = col("max_drawdown_bp").as_any().downcast_ref::<Float64Array>().unwrap();
+        let ntr = col("n_trades").as_any().downcast_ref::<Int64Array>().unwrap();
+        let to = col("turnover_lots").as_any().downcast_ref::<Int64Array>().unwrap();
+        let fees = col("fees_minor").as_any().downcast_ref::<Int64Array>().unwrap();
+        let surv = col("survived").as_any().downcast_ref::<BooleanArray>().unwrap();
+        let term = col("terminated_reason").as_any().downcast_ref::<StringArray>().unwrap();
+        let sh = col("sharpe_est").as_any().downcast_ref::<Float64Array>().unwrap();
+        let l50 = col("latency_p50_ns").as_any().downcast_ref::<Float64Array>().unwrap();
+        let l95 = col("latency_p95_ns").as_any().downcast_ref::<Float64Array>().unwrap();
+        let seed = col("seed").as_any().downcast_ref::<UInt64Array>().unwrap();
+        let eid = col("episode_id").as_any().downcast_ref::<Int64Array>().unwrap();
+        let nb = col("n_bars").as_any().downcast_ref::<Int64Array>().unwrap();
+        let no = col("n_orders").as_any().downcast_ref::<Int64Array>().unwrap();
+        let nrej = col("n_rejected").as_any().downcast_ref::<Int64Array>().unwrap();
+        let ncl = col("n_risk_clamped").as_any().downcast_ref::<Int64Array>().unwrap();
+        for i in 0..n {
+            out.push(engine_core::engine::Summary {
+                pnl_minor: pnl.value(i),
+                return_bp: ret.value(i),
+                max_drawdown_bp: dd.value(i),
+                n_trades: ntr.value(i) as usize,
+                turnover_lots: to.value(i),
+                fees_minor: fees.value(i),
+                survived: surv.value(i),
+                terminated_reason: term.value(i).to_string(),
+                sharpe_est: sh.value(i),
+                latency_p50_ns: l50.value(i),
+                latency_p95_ns: l95.value(i),
+                seed: seed.value(i),
+                episode_id: eid.value(i),
+                n_bars: nb.value(i) as usize,
+                n_orders: no.value(i) as usize,
+                n_rejected: nrej.value(i) as usize,
+                n_risk_clamped: ncl.value(i) as usize,
+            });
+        }
+        let _ = g_i64("pnl_minor");
+    }
+    Ok(out)
+}

@@ -172,3 +172,32 @@
 
 ---
 변경 이력: v1.0 (2026-12-19) 초판 확정.
+
+
+## E13. 주문 유형 확장 (v1.2 — D2)
+
+sim_config.execution에 추가 필드:
+- `order_type = "market" | "limit"` (기본 market)
+- `limit_offset_ticks` (기본 0): 지정가 오프셋. 매수 제한가 = px_requested - offset, 매도 제한가 = px_requested + offset (offset >= 0이면 더 유리한 가격).
+- `participation_rate` (기본 1.0, 0 < r <= 1): 바당 최대 체결량 = floor(r × volume[bar]).
+
+### E13.1 시장가 (기존 동작 보존)
+E5 그대로. 단 participation_rate < 1이면 바당 체결량이 위 cap으로 제한되고
+잔량은 **GTC 대기 주문**으로 남아 이후 바에서 동일 규칙으로 계속 체결된다.
+
+### E13.2 지정가
+- 제한가: 매수 `px_requested - offset`, 매도 `px_requested + offset` (ticks).
+- 체결 조건 (체결 검사 바 j에서): 매수 `low[j] <= limit_px`, 매도 `high[j] >= limit_px`.
+- 체결가 = 제한가 (가격 보장; 슬리피지·갭·노이즈 미적용).
+- 바당 체결량 = E13.1과 동일 cap. 조건 미충족 바에서는 대기.
+- 드로우: latency만 소비 (§E8 주문당 [latency] — gap_u/z는 지정가에서 소비하지 않는다).
+- 만료 없음 (GTC, 에피소드 종료 시 취소).
+
+### E13.3 대기 주문 큐
+- 대기 주문은 **복수** 가능 (부분체결 잔량 + 신규 주문). FIFO 처리.
+- §E3-5 replace 규칙은 유지: 새 주문 발화 시 **동일 intended_q_star인 기존 대기만 유지**,
+  나머지 대기는 전부 `replaced` 취소. 강제 청산은 모든 대기를 `replaced` 취소.
+- 부분체결된 잔량 주문은 intended_q_star를 **잔량 목표로 갱신하지 않는다**(원 목표 유지).
+- 리스크 레이어의 cash clamp는 신규 주문 생성 시점에만 적용(잔량 재검사 없음 — v1.2 근사).
+
+변경 이력: v1.2 (2026-12-19) E13 주문 유형 확장 추가.

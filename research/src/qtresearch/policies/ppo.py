@@ -16,18 +16,22 @@ import numpy as np
 import torch
 
 from qtresearch.envs import Sim2RealEnv, FEATURES
+from qtresearch.envs.sim_env import FEATURES_V2
 
 EXPORT_VERSION = 1
 
 
 def train(config_path: str, rand_path: str | None, total_timesteps: int,
           out_dir: str, seed: int = 42, curriculum_total_iters: int = 40,
-          lr: float = 3e-4) -> dict:
+          lr: float = 3e-4, feature_set: str = "v1",
+          history_length: int = 0, history_stride: int = 3) -> dict:
     from stable_baselines3 import PPO
     from stable_baselines3.common.monitor import Monitor
 
     env = Sim2RealEnv(config_path, rand_path=rand_path, base_seed=seed,
-                      episode_offset=seed * 1_000_003)
+                      episode_offset=seed * 1_000_003,
+                      feature_set=feature_set,
+                      history_length=history_length, history_stride=history_stride)
     env = Monitor(env)
     model = PPO(
         "MlpPolicy", env,
@@ -52,7 +56,8 @@ def train(config_path: str, rand_path: str | None, total_timesteps: int,
 
     # quick evaluation (deterministic actions)
     eval_env = Sim2RealEnv(config_path, rand_path=rand_path, base_seed=seed + 777,
-                           episode_offset=555_000)
+                           episode_offset=555_000, feature_set=feature_set,
+                           history_length=history_length, history_stride=history_stride)
     obs, _ = eval_env.reset()
     done = False
     total_r = 0.0
@@ -64,6 +69,7 @@ def train(config_path: str, rand_path: str | None, total_timesteps: int,
         steps += 1
         done = term or trunc
     stats = {"train_seconds": round(dt, 1), "eval_steps": steps,
+             "feature_set": feature_set, "history_length": history_length,
              "eval_total_reward": round(total_r, 4),
              "eval_final_equity": info.get("equity"),
              "eval_terminated_reason": info.get("terminated_reason")}
@@ -74,13 +80,17 @@ def train(config_path: str, rand_path: str | None, total_timesteps: int,
     return stats
 
 
-def export_onnx(model_dir: str, out_dir: str, config_path: str) -> str:
+def export_onnx(model_dir: str, out_dir: str, config_path: str,
+                feature_set: str = "v1", history_length: int = 0,
+                history_stride: int = 1) -> str:
     """Export deterministic-mean actor to ONNX + manifest.json. Returns model dir."""
     from stable_baselines3 import PPO
     from qtresearch.engine_ref.config import SimConfig
 
     model = PPO.load(os.path.join(model_dir, "ppo_model"))
     policy = model.policy
+    obs_dim = int(model.observation_space.shape[0])
+    feat_names = list(FEATURES_V2) if feature_set == "v2" else list(FEATURES)
 
     class Actor(torch.nn.Module):
         def __init__(self, pol):
@@ -92,7 +102,7 @@ def export_onnx(model_dir: str, out_dir: str, config_path: str) -> str:
             return self.action_net(self.latent_pi(obs))
 
     actor = Actor(policy).eval()
-    dummy = torch.zeros(1, len(FEATURES), dtype=torch.float32)
+    dummy = torch.zeros(1, obs_dim, dtype=torch.float32)
     os.makedirs(out_dir, exist_ok=True)
     onnx_path = os.path.join(out_dir, "policy.onnx")
     torch.onnx.export(actor, dummy, onnx_path, input_names=["obs"],
@@ -104,11 +114,11 @@ def export_onnx(model_dir: str, out_dir: str, config_path: str) -> str:
         sha = hashlib.sha256(f.read()).hexdigest()
     manifest = {
         "schema_version": EXPORT_VERSION,
-        "policy_id": os.path.basename(out_dir.rstrip("/\\")),
-        "feature_list": FEATURES,
-        "history_length": 0,
-        "history_stride": 1,
-        "normalization": {"mean": [0.0] * len(FEATURES), "std": [1.0] * len(FEATURES)},
+        "policy_id": os.path.basename(os.path.normpath(out_dir)),
+        "feature_list": feat_names,
+        "history_length": history_length,
+        "history_stride": history_stride,
+        "normalization": {"mean": [0.0] * obs_dim, "std": [1.0] * obs_dim},
         "action_space": {"dim": 1, "min": -1.0, "max": 1.0},
         "action_quantization": {"v_max_minor": sim.v_max_minor},
         "onnx": {"file": "policy.onnx", "sha256": sha},
@@ -126,7 +136,7 @@ def eval_onnx(model_dir: str, config_path: str, rand_path: str | None = None,
     import onnxruntime as ort
     from qtresearch.engine_ref.config import SimConfig, Randomization, Manifest
     from qtresearch.engine_ref.engine import run_episode, value_per_lot
-    from qtresearch.envs.sim_env import compute_features
+    from qtresearch.envs.sim_env import compute_features_v2, compute_features
     from qtresearch.dataio import io as dio
     from qtresearch.engine_ref.runner import resolve_data_dir, find_repo_root
 
@@ -142,24 +152,47 @@ def eval_onnx(model_dir: str, config_path: str, rand_path: str | None = None,
     feats = manifest["feature_list"]
     mean = np.array(manifest["normalization"]["mean"], dtype=np.float32)
     std = np.array(manifest["normalization"]["std"], dtype=np.float32)
+    hist_len = int(manifest["history_length"])
+    hist_stride = int(manifest["history_stride"])
     actions_log: list[float] = []
     obs_log: list[list[float]] = []
+    frame_buffer: list[np.ndarray] = []
+
+    prev_action = {"v": 0.0}
 
     def policy(obs: dict) -> float:
         t = int(obs["t"])
-        f = compute_features(bars, t, obs["position"],
-                             value_per_lot(int(obs["close_tick"]), inst),
-                             obs["equity"], obs["initial_cash"], obs.get("prev_action", 0.0))
+        compute = compute_features_v2 if any(
+            k in ("spread_bp", "depth_imbalance") for k in feats) else compute_features
+        f = compute(bars, t, obs["position"],
+                    value_per_lot(int(obs["close_tick"]), inst),
+                    obs["equity"], obs["initial_cash"], prev_action["v"])
         x = np.array([f[k] for k in feats], dtype=np.float32)
-        x = (x - mean) / std
-        obs_log.append([float(v) for v in x])
-        out = sess.run(None, {sess.get_inputs()[0].name: x.reshape(1, -1)})[0]
+        # D1 history windowing: mirrors env + Rust OnnxPolicy exactly
+        if hist_len > 0:
+            frame_buffer.append(x.copy())
+            if hist_stride > 1:
+                window = frame_buffer[-hist_len::hist_stride]
+            else:
+                window = frame_buffer[-hist_len:]
+            window = list(window)
+            while len(window) < hist_len:
+                window.insert(0, window[0] if window else x)
+            flat = np.concatenate(window, dtype=np.float32)
+        else:
+            flat = x
+        x_norm = (flat - mean) / std
+        obs_log.append([float(v) for v in x_norm])
+        out = sess.run(None, {sess.get_inputs()[0].name: x_norm.reshape(1, -1)})[0]
         a = float(np.asarray(out).reshape(-1)[0])
+        a = max(-1.0, min(1.0, a))
+        prev_action["v"] = a
         actions_log.append(a)
-        return max(-1.0, min(1.0, a))
+        return a
 
     res = run_episode(bars, inst, sim, rand, policy, seed, 0)
     return {"summary": res.summary, "n_actions": len(actions_log),
             "first5_actions": [round(a, 4) for a in actions_log[:5]],
-            "obs": {"rows": len(obs_log), "dim": len(feats), "data": obs_log},
+            "obs": {"rows": len(obs_log), "dim": len(obs_log[0]) if obs_log else 0,
+                    "data": obs_log},
             "actions": actions_log}

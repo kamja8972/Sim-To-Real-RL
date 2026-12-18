@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "policy_id": "ppo_v2",
+  "feature_list": [
+    "log_ret_1",
+    "log_ret_5",
+    "log_ret_20",
+    "vol_20",
+    "pos_frac",
+    "unreal_bp",
+    "prev_action",
+    "spread_bp",
+    "depth_imbalance"
+  ],
+  "history_length": 0,
+  "history_stride": 1,
+  "normalization": {
+    "mean": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "std": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "action_space": {
+    "dim": 1,
+    "min": -1.0,
+    "max": 1.0
+  },
+  "action_quantization": {
+    "v_max_minor": 5000000
+  },
+  "onnx": {
+    "file": "policy.onnx",
+    "sha256": "1956a36408b14f45332a7fc61ee7168ceafb535c49b5aab4f0c052432153f506"
+  },
+  "framework": "torch-2.16.0+cpu/sb3",
+  "created_at": "2026-12-18T21:12:08Z"
+}

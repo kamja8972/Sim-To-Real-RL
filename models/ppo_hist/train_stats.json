@@ -1,0 +1,9 @@
+{
+  "train_seconds": 32.9,
+  "eval_steps": 390,
+  "feature_set": "v2",
+  "history_length": 10,
+  "eval_total_reward": 0.0,
+  "eval_final_equity": 10000000,
+  "eval_terminated_reason": null
+}

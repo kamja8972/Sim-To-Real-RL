@@ -59,6 +59,7 @@ class Order:
     px_filled: int = 0
     fee: int = 0
     intended_q_star: int = 0
+    _last_scan_bar: int = 0
     latency_ns: int = 0
     gap_ticks: int = 0
     slip_noise_z: float = 0.0
@@ -153,11 +154,14 @@ class EpisodeRunner:
         self.tick_size = inst["tick_size"]; self.lot_size = inst["lot_size"]
         self.contract = inst["contract_size"]; self.fee_rate_bps = inst["fee_rate_bps"]
         self.orders: list[Order] = []
-        self.pending_id: int | None = None
+        self.pending_ids: list[int] = []
         self.trades: list[dict] = []
         self.equity_curve: list[tuple[int, int]] = []
         self.next_order_id = 1
         self.terminated_reason: str | None = None
+        self.order_type = getattr(sim, "order_type", "market")
+        self.limit_offset = int(getattr(sim, "limit_offset_ticks", 0))
+        self.participation_rate = float(getattr(sim, "participation_rate", 1.0))
         self.n_rejected = 0
         self.n_clamped = 0
         self.bar_returns: list[float] = []
@@ -182,7 +186,7 @@ class EpisodeRunner:
     def done(self) -> bool:
         return self.terminated_reason is not None or self.t >= self.n - 1
 
-    # ---- E3.2 fills at current bar ----
+    # ---- E3.2 fills at current bar (v1.2: queue, limit orders, partial fills) ----
     def _fills_phase(self) -> None:
         if self.vol_values is not None:
             u = self._rng.next_f64()
@@ -190,11 +194,11 @@ class EpisodeRunner:
                 idx = self._rng.choice_index(len(self.vol_values))
                 self.vol_mult = self.vol_values[idx]
 
-        proc = (self.pending_id is not None
-                and (p := self._order_by_id(self.pending_id)) is not None
-                and p.status == "pending")
-        if proc:
-            p = self._order_by_id(self.pending_id)
+        still_open: list[int] = []
+        for pid in list(self.pending_ids):
+            p = self._order_by_id(pid)
+            if p is None or p.status != "pending":
+                continue
             if not p.draws_done:
                 rand = self.rand_raw
                 if rand is not None and "latency_ns" in rand:
@@ -202,10 +206,11 @@ class EpisodeRunner:
                     p.latency_ns = self._rng.uniform_int(int(d["low"]), int(d["high"]))
                 else:
                     p.latency_ns = self.sim.latency_ns
-                gu = self._rng.next_f64()
-                if gu < self.gap_prob and self.gap_max_ticks > 0:
-                    p.gap_ticks = self._rng.uniform_int(1, self.gap_max_ticks)
-                p.slip_noise_z = self._rng.next_gauss()
+                if self.order_type == "market":
+                    gu = self._rng.next_f64()
+                    if gu < self.gap_prob and self.gap_max_ticks > 0:
+                        p.gap_ticks = self._rng.uniform_int(1, self.gap_max_ticks)
+                    p.slip_noise_z = self._rng.next_gauss()
                 p.draws_done = True
             ts_fill = p.ts_send + p.latency_ns
             j = p.send_bar + 1
@@ -213,43 +218,71 @@ class EpisodeRunner:
                 j += 1
             if j >= self.n:
                 p.status = "cancelled"; p.reason = "beyond_data"
-            elif j <= self.t:
-                base = self.op[self.t]
-                if self.sim.fill_model == "L0":
-                    slip_raw = self.slip_ticks + p.gap_ticks + p.slip_noise_z * self.noise_std * self.vol_mult
-                    slip_fill = max(0, round_half_away_pos(slip_raw))
-                elif self.sim.fill_model == "L1":
-                    lo = max(0, p.send_bar - 19)
-                    adv = sum(self.vlm[lo:p.send_bar + 1]) / (p.send_bar + 1 - lo)
-                    imp = self.impact_lambda * (p.qty_requested / adv) if adv > 0 else 0.0
-                    slip_raw = self.slip_ticks + p.gap_ticks + imp + p.slip_noise_z * self.noise_std * self.vol_mult
-                    slip_fill = max(0, round_half_away_pos(slip_raw))
+                continue
+            # ---- fill scan from bar max(j, first unfilled bar) to current bar t ----
+            remaining = p.qty_requested - p.qty_filled
+            scan_start = max(j, getattr(p, "_last_scan_bar", j))
+            sgn = 1 if p.side == "buy" else -1
+            for k in range(scan_start, self.t + 1):
+                if self.order_type == "limit":
+                    limit_px = (p.px_requested - self.limit_offset if p.side == "buy"
+                                else p.px_requested + self.limit_offset)
+                    ok = (self.vlm is not None and
+                          ((p.side == "buy" and self.bars["low"][k] <= limit_px) or
+                           (p.side == "sell" and self.bars["high"][k] >= limit_px)))
+                    if not ok:
+                        continue
+                    fill_px = limit_px
                 else:
-                    slip_fill = self._l2_slip(p)
-                sgn = 1 if p.side == "buy" else -1
-                p.px_filled = base + sgn * slip_fill
-                unit_minor = p.px_filled * self.tick_size * self.lot_size * self.contract
-                p.qty_filled = p.qty_requested
-                p.ts_fill = ts_fill
-                notional = unit_minor * p.qty_filled
-                p.fee = round_half_away_pos(self.fee_rate_bps * self.fee_mult * notional / 10000.0)
+                    base = self.op[k]
+                    if self.sim.fill_model == "L0":
+                        slip_raw = self.slip_ticks + p.gap_ticks + p.slip_noise_z * self.noise_std * self.vol_mult
+                        slip_fill = max(0, round_half_away_pos(slip_raw))
+                    elif self.sim.fill_model == "L1":
+                        lo = max(0, p.send_bar - 19)
+                        adv = sum(self.vlm[lo:p.send_bar + 1]) / (p.send_bar + 1 - lo)
+                        imp = self.impact_lambda * (p.qty_requested / adv) if adv > 0 else 0.0
+                        slip_raw = self.slip_ticks + p.gap_ticks + imp + p.slip_noise_z * self.noise_std * self.vol_mult
+                        slip_fill = max(0, round_half_away_pos(slip_raw))
+                    else:
+                        slip_fill = self._l2_slip(p)
+                    fill_px = base + sgn * slip_fill
+                cap = int(math.floor(self.participation_rate * self.vlm[k] + 1e-9))
+                fill_qty = min(remaining, cap)
+                if fill_qty <= 0:
+                    continue
+                p.qty_filled += fill_qty
+                p.px_filled = fill_px
+                p.ts_fill = self.ts[k] + self.bar_dur - 1 if self.order_type == "limit" else (p.ts_send + p.latency_ns)
+                unit_minor = fill_px * self.tick_size * self.lot_size * self.contract
+                notional = unit_minor * fill_qty
+                fee = round_half_away_pos(self.fee_rate_bps * self.fee_mult * notional / 10000.0)
+                p.fee += fee
                 self.cash -= sgn * notional
-                self.cash -= p.fee
-                self.position += sgn * p.qty_filled
-                p.status = "filled"
+                self.cash -= fee
+                self.position += sgn * fill_qty
+                self.last_fee = fee
+                self.last_dq_exec = sgn * fill_qty
                 self.trades.append({
-                    "order_id": p.order_id, "ts_send": p.ts_send, "ts_fill": p.ts_fill,
-                    "side": p.side, "qty_requested": p.qty_requested,
-                    "qty_filled": p.qty_filled, "px_requested": p.px_requested,
-                    "px_filled": p.px_filled, "fee": p.fee, "liquidity": "taker",
+                    "order_id": p.order_id, "ts_send": p.ts_send,
+                    "ts_fill": self.ts[k] + (self.bar_dur - 1 if self.order_type == "limit" else p.latency_ns),
+                    "side": p.side, "qty_requested": fill_qty,
+                    "qty_filled": fill_qty, "px_requested": p.px_requested,
+                    "px_filled": fill_px, "fee": fee, "liquidity": "taker",
                 })
-                self.last_fee = p.fee
-                self.last_dq_exec = sgn * p.qty_filled
-            if (q := self._order_by_id(self.pending_id)) is not None and q.status == "filled":
-                self.pending_id = None
+                remaining -= fill_qty
+                if remaining <= 0:
+                    break
+            if p.qty_filled >= p.qty_requested:
+                p.status = "filled"
+            else:
+                p._last_scan_bar = self.t + 1
+                still_open.append(pid)
+        self.pending_ids = still_open
 
-    def _l2_slip(self, p: Order) -> int:
-        # engine_spec E5-L2: features -> ONNX -> max(0, floor(pred + 0.5))
+    # ---- E3.3 observation ----
+    def _l2_slip(self, p) -> int:
+        """E5-L2: features -> ONNX -> max(0, floor(pred + 0.5))"""
         import numpy as np
         from qtresearch.execmodel.model import features_at_fill
         sess = _get_exec_session(self.sim.exec_model_path)
@@ -260,7 +293,6 @@ class EpisodeRunner:
         pred = float(sess.run(None, {sess.get_inputs()[0].name: x})[0].reshape(-1)[0])
         return max(0, round_half_away_pos(pred))
 
-    # ---- E3.3 observation ----
     def build_obs(self) -> dict:
         t = self.t
         return {
@@ -275,7 +307,7 @@ class EpisodeRunner:
             "volume": float(self.vlm[t]),
         }
 
-    # ---- E3.5/6 action application ----
+        # ---- E3.5/6 action application (v1.2: multi-pending queue) ----
     def _apply_action(self, a: float) -> None:
         sim = self.sim
         close_t = self.cl[self.t]
@@ -295,8 +327,10 @@ class EpisodeRunner:
             if vpl_t > 0:
                 q_star = trunc_toward_zero((a * sim.v_max_minor) / vpl_t)
             dq = q_star - self.position
-            pend = self._order_by_id(self.pending_id) if self.pending_id else None
-            keep = pend is not None and pend.status == "pending" and pend.intended_q_star == q_star
+            keep = any(
+                (o := self._order_by_id(pid)) is not None and o.status == "pending"
+                and o.intended_q_star == q_star
+                for pid in self.pending_ids)
             if dq != 0 and not keep:
                 side = "buy" if dq > 0 else "sell"
                 order_created = Order(self.next_order_id, ts_send, self.t, side,
@@ -305,17 +339,21 @@ class EpisodeRunner:
                 self.next_order_id += 1
 
         if order_created is not None:
-            if self.pending_id is not None:
-                pend = self._order_by_id(self.pending_id)
-                if pend is not None and pend.status == "pending":
-                    pend.status = "cancelled"; pend.reason = "replaced"
-            self.pending_id = None
+            for pid in list(self.pending_ids):
+                pend = self._order_by_id(pid)
+                if pend is not None and pend.status == "pending" and pend.intended_q_star != q_star:
+                    pend.status = "cancelled"
+                    pend.reason = "replaced"
+            self.pending_ids = [pid for pid in self.pending_ids
+                                if (o := self._order_by_id(pid)) is not None
+                                and o.status == "pending"]
 
         if order_created is not None:
-            eq_t = self.equity_at(close_t)
             o = order_created
+            eq_t = self.equity_at(close_t)
             if eq_t <= 0:
-                o.status = "risk_rejected"; o.reason = "rejected_no_equity"
+                o.status = "risk_rejected"
+                o.reason = "rejected_no_equity"
                 self.n_rejected += 1
             else:
                 dq = (1 if o.side == "buy" else -1) * o.qty_requested
@@ -332,10 +370,11 @@ class EpisodeRunner:
                     o.reason = "risk_clamped"
                     self.n_clamped += 1
                 if o.side == "buy" and o.qty_requested > 0:
-                    pend = self._order_by_id(self.pending_id) if self.pending_id else None
-                    reserved = (pend.qty_requested * value_per_lot(pend.px_requested, self.inst)
-                                if pend is not None and pend.status == "pending" and pend.side == "buy"
-                                else 0)
+                    reserved = 0
+                    for pid in self.pending_ids:
+                        pend = self._order_by_id(pid)
+                        if pend is not None and pend.status == "pending" and pend.side == "buy":
+                            reserved += pend.qty_requested * value_per_lot(pend.px_requested, self.inst)
                     available = self.cash - reserved
                     affordable = trunc_toward_zero(available / vpl_t) if vpl_t > 0 else 0
                     if o.qty_requested > affordable:
@@ -350,9 +389,10 @@ class EpisodeRunner:
                 if o.status != "risk_rejected":
                     o.status = "pending"
             self.orders.append(o)
-            self.pending_id = o.order_id if o.status == "pending" else self.pending_id
+            if o.status == "pending":
+                self.pending_ids.append(o.order_id)
 
-    # ---- E3.7 metrics & termination ----
+# ---- E3.7 metrics & termination ----
     def _metrics_phase(self) -> None:
         sim = self.sim
         close_t = self.cl[self.t]
@@ -412,10 +452,11 @@ class EpisodeRunner:
         return info
 
     def result(self) -> EpisodeResult:
-        if self.pending_id is not None:
-            p = self._order_by_id(self.pending_id)
+        for pid in self.pending_ids:
+            p = self._order_by_id(pid)
             if p is not None and p.status == "pending":
-                p.status = "cancelled"; p.reason = "episode_end"
+                p.status = "cancelled"
+                p.reason = "episode_end"
         final_equity = self.equity_curve[-1][1] if self.equity_curve else self.sim.initial_cash_minor
         pnl = final_equity - self.sim.initial_cash_minor
         ret_bp = pnl / self.sim.initial_cash_minor * 10000.0

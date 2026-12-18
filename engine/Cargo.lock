@@ -588,7 +588,9 @@ dependencies = [
  "engine-io",
  "engine-mc",
  "engine-ort",
+ "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -617,8 +619,10 @@ dependencies = [
 name = "engine-mc"
 version = "0.1.0"
 dependencies = [
+ "arrow",
  "engine-core",
  "engine-ort",
+ "parquet",
  "rayon",
  "serde",
  "serde_json",

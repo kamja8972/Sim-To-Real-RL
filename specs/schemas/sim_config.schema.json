@@ -117,6 +117,21 @@
         },
         "exec_model_path": {
           "type": "string"
+        },
+        "order_type": {
+          "enum": [
+            "market",
+            "limit"
+          ]
+        },
+        "limit_offset_ticks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "participation_rate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
         }
       },
       "additionalProperties": false

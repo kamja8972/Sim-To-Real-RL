@@ -62,6 +62,9 @@ class SimConfig:
     gap_prob: float
     gap_max_ticks: int
     exec_model_path: str
+    order_type: str
+    limit_offset_ticks: int
+    participation_rate: float
     policy_type: str
     policy_path: str
     policy_path_risk_off: str
@@ -94,6 +97,9 @@ class SimConfig:
             gap_prob=ex.get("gap_prob", 0.0),
             gap_max_ticks=ex.get("gap_max_ticks", 0),
             exec_model_path=ex.get("exec_model_path", ""),
+            order_type=ex.get("order_type", "market"),
+            limit_offset_ticks=ex.get("limit_offset_ticks", 0),
+            participation_rate=ex.get("participation_rate", 1.0),
             policy_type=pol["type"],
             policy_path=pol.get("path", ""),
             policy_path_risk_off=pol.get("path_risk_off", ""),
