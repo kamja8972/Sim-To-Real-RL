@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "randomization toml v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "scenarios"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "scenarios": {
+      "type": "object",
+      "properties": {
+        "fee_multiplier": {
+          "$ref": "#/$defs/distU"
+        },
+        "slippage_ticks": {
+          "$ref": "#/$defs/distUI"
+        },
+        "slippage_noise_std": {
+          "$ref": "#/$defs/distU"
+        },
+        "impact_lambda": {
+          "$ref": "#/$defs/distU"
+        },
+        "latency_ns": {
+          "$ref": "#/$defs/distUI"
+        },
+        "gap_prob": {
+          "$ref": "#/$defs/distU"
+        },
+        "gap_max_ticks": {
+          "$ref": "#/$defs/distUI"
+        },
+        "vol_regime_mult": {
+          "type": "object",
+          "required": [
+            "dist",
+            "values",
+            "switch_prob"
+          ],
+          "properties": {
+            "dist": {
+              "const": "choice"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "switch_prob": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "distU": {
+      "type": "object",
+      "required": [
+        "dist",
+        "low",
+        "high"
+      ],
+      "properties": {
+        "dist": {
+          "const": "uniform"
+        },
+        "low": {
+          "type": "number"
+        },
+        "high": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "distUI": {
+      "type": "object",
+      "required": [
+        "dist",
+        "low",
+        "high"
+      ],
+      "properties": {
+        "dist": {
+          "const": "uniform_int"
+        },
+        "low": {
+          "type": "integer"
+        },
+        "high": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

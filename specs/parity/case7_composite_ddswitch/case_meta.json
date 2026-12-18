@@ -1,0 +1,7 @@
+{
+  "seed": 77,
+  "randomization": false,
+  "n_trades": 74,
+  "n_orders": 74,
+  "terminated": "end_of_data"
+}

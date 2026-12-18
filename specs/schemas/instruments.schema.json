@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "instruments parquet schema v1",
+  "type": "object",
+  "required": [
+    "instrument_id",
+    "symbol",
+    "tick_size",
+    "lot_size",
+    "contract_size",
+    "fee_rate_bps"
+  ],
+  "properties": {
+    "instrument_id": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "symbol": {
+      "type": "string"
+    },
+    "tick_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "lot_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "contract_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "fee_rate_bps": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false
+}

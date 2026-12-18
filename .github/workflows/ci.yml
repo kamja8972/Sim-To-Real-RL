@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python + dependencies (repo-local .venv)
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/Scripts/python.exe -e "research[dev]" --extra-index-url https://download.pytorch.org/whl/cpu
+        if: matrix.os == 'windows-latest'
+      - name: Set up Python + dependencies (repo-local .venv)
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -e "research[dev]" --extra-index-url https://download.pytorch.org/whl/cpu
+        if: matrix.os == 'ubuntu-latest'
+
+      - name: Build Rust engine
+        working-directory: engine
+        run: cargo build --release --quiet
+
+      - name: Generate datasets + golden parity cases
+        shell: pwsh
+        run: |
+          if ($IsWindows) { $py = ".venv\Scripts\python.exe" } else { $py = ".venv/bin/python" }
+          & $py -c "import sys; sys.path.insert(0, 'research/src'); from qtresearch.dataio.generate import write_dataset, DATASETS, GAP_DATASET; [write_dataset('data/'+n, s, d) for n,(s,d) in DATASETS.items()]; n,s,d = GAP_DATASET; write_dataset('data/'+n, s, d, price0=150_000, gap_mode=True)"
+          & $py research/tools/make_golden.py
+          & $py research/tools/schema_fingerprint.py
+
+      - name: T2 parity (Rust vs Python)
+        working-directory: engine
+        run: ./target/release/qt-engine parity
+        if: matrix.os == 'ubuntu-latest'
+      - name: T2 parity (Rust vs Python)
+        working-directory: engine
+        run: ./target/release/qt-engine.exe parity
+        if: matrix.os == 'windows-latest'
+
+      - name: cargo tests (RNG + T1 + T2 + T4)
+        working-directory: engine
+        run: cargo test --release --quiet
+
+      - name: pytest (Python)
+        run: .venv/Scripts/python -m pytest research/tests -q
+        if: matrix.os == 'windows-latest'
+      - name: pytest (Python)
+        run: .venv/bin/python -m pytest research/tests -q
+        if: matrix.os == 'ubuntu-latest'
+
+      - name: T3 ONNX policy parity
+        shell: pwsh
+        run: |
+          if ($IsWindows) { $py = ".venv\Scripts\python.exe" } else { $py = ".venv/bin/python" }
+          & $py -m qtresearch.cli t3 --model-dir models/ppo_v1 --config configs/sim_l0_tiny.toml

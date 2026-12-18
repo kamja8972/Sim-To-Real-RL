@@ -1,0 +1,7 @@
+{
+  "seed": 9,
+  "randomization": false,
+  "n_trades": 119,
+  "n_orders": 183,
+  "terminated": "max_drawdown"
+}

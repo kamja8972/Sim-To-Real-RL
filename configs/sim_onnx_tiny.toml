@@ -1,0 +1,31 @@
+schema_version = 1
+
+[data]
+dir = "data/tiny"
+
+[episode]
+initial_cash_minor = 10_000_000   # $100,000 (cent)
+instrument_id = 1
+
+[risk]
+v_max_minor = 5_000_000           # 최대 노출 $50,000
+max_leverage = 2.0
+max_position_lots = 0             # 0 = 무제한 (레버리지 한도만 적용)
+daily_loss_limit_minor = 200_000
+max_drawdown_bp = 3_000
+
+[execution]
+fill_model = "L0"
+latency_ns = 0
+slippage_ticks = 1.0
+slippage_noise_std = 0.0
+impact_lambda = 0.0
+gap_prob = 0.0
+gap_max_ticks = 0
+
+[policy]
+type = "onnx"
+path = "models/ppo_v1"
+
+[metrics]
+bars_per_year = 98_280            # 252 × 390

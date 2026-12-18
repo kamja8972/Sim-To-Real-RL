@@ -1,0 +1,33 @@
+[project]
+name = "qtresearch"
+version = "0.1.0"
+description = "Sim-to-real quant research studio (Python side of the dual-product system)"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pyarrow>=16",
+    "gymnasium>=1.0",
+    "stable-baselines3>=2.3",
+    "torch>=2.2",
+    "onnx>=1.15",
+    "onnxscript>=0.1",
+    "onnxruntime>=1.17",
+    "jsonschema>=4.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+qtresearch = "qtresearch.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qtresearch"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

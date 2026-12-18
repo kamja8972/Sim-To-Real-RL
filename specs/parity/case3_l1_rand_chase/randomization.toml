@@ -1,0 +1,11 @@
+schema_version = 1
+
+[scenarios]
+fee_multiplier     = { dist = "uniform",     low = 0.8, high = 1.2 }
+slippage_ticks     = { dist = "uniform_int", low = 1,   high = 3 }
+slippage_noise_std = { dist = "uniform",     low = 0.2, high = 0.8 }
+impact_lambda      = { dist = "uniform",     low = 0.0, high = 0.002 }
+latency_ns         = { dist = "uniform_int", low = 5_000_000, high = 120_000_000 }
+gap_prob           = { dist = "uniform",     low = 0.0, high = 0.002 }
+gap_max_ticks      = { dist = "uniform_int", low = 5,   high = 50 }
+vol_regime_mult    = { dist = "choice", values = [0.6, 1.0, 1.6], switch_prob = 0.01 }

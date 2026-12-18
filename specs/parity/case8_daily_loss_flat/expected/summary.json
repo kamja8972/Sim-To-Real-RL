@@ -1,0 +1,19 @@
+{
+  "episode_id": 0,
+  "fees_minor": 30885,
+  "latency_p50_ns": 0.0,
+  "latency_p95_ns": 0.0,
+  "max_drawdown_bp": 46.35738646693378,
+  "n_bars": 390,
+  "n_orders": 101,
+  "n_rejected": 0,
+  "n_risk_clamped": 0,
+  "n_trades": 101,
+  "pnl_minor": -29711,
+  "return_bp": -29.711,
+  "seed": 13,
+  "sharpe_est": -26.330668462016536,
+  "survived": true,
+  "terminated_reason": "end_of_data",
+  "turnover_lots": 102
+}

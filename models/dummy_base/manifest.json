@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "policy_id": "dummy_base",
+  "feature_list": [
+    "log_ret_1",
+    "log_ret_5",
+    "log_ret_20",
+    "vol_20",
+    "pos_frac",
+    "unreal_bp",
+    "prev_action"
+  ],
+  "history_length": 0,
+  "history_stride": 1,
+  "normalization": {
+    "mean": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "std": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "action_space": {
+    "dim": 1,
+    "min": -1.0,
+    "max": 1.0
+  },
+  "action_quantization": {
+    "v_max_minor": 5000000
+  },
+  "onnx": {
+    "file": "policy.onnx",
+    "sha256": "1b1abb9c281be5fcc4a9937ac690b9d70d9ed8a34a4406bcb5e7b7a90c22e646"
+  },
+  "framework": "torch-dummy",
+  "created_at": "2026-12-18T17:49:55Z"
+}

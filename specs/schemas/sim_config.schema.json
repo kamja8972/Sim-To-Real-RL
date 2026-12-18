@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sim_config toml v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "data",
+    "episode",
+    "risk",
+    "execution",
+    "policy",
+    "metrics"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "dir"
+      ],
+      "properties": {
+        "dir": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "episode": {
+      "type": "object",
+      "required": [
+        "initial_cash_minor"
+      ],
+      "properties": {
+        "initial_cash_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "instrument_id": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "risk": {
+      "type": "object",
+      "required": [
+        "v_max_minor",
+        "max_leverage",
+        "max_position_lots",
+        "daily_loss_limit_minor",
+        "max_drawdown_bp"
+      ],
+      "properties": {
+        "v_max_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_leverage": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_position_lots": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "daily_loss_limit_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_drawdown_bp": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "execution": {
+      "type": "object",
+      "required": [
+        "fill_model"
+      ],
+      "properties": {
+        "fill_model": {
+          "enum": [
+            "L0",
+            "L1",
+            "L2"
+          ]
+        },
+        "latency_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slippage_ticks": {
+          "type": "number",
+          "minimum": 0
+        },
+        "slippage_noise_std": {
+          "type": "number",
+          "minimum": 0
+        },
+        "impact_lambda": {
+          "type": "number",
+          "minimum": 0
+        },
+        "gap_prob": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "gap_max_ticks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exec_model_path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "policy": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "none",
+            "dummy_sine",
+            "dummy_chase",
+            "onnx",
+            "composite"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "path_risk_off": {
+          "type": "string"
+        },
+        "switch_dd_bp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "metrics": {
+      "type": "object",
+      "required": [
+        "bars_per_year"
+      ],
+      "properties": {
+        "bars_per_year": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

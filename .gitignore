@@ -1,0 +1,20 @@
+# Rust
+engine/target/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Generated artifacts (deterministic - regenerate via scripts/run_all.ps1)
+data/
+reports/
+models/*/t3_*.json
+
+# Environments
+.venv/
+
+# OS
+Thumbs.db
+.DS_Store

@@ -1,0 +1,659 @@
+//! Reference trading engine (engine_spec §E) — parity ground truth for the Python engine.
+//! Loop order (§E3): data -> fills -> obs -> policy -> quantize/order -> risk -> metrics.
+
+use crate::rng::{derive_episode_seed, SplitMix64};
+use crate::types::{Instrument, Randomization, SimConfig};
+
+pub const DAY_NS: i64 = 86_400_000_000_000;
+
+#[inline]
+pub fn trunc_toward_zero(x: f64) -> i64 {
+    // Rust float->int cast truncates toward zero, same as Python int().
+    x as i64
+}
+
+#[inline]
+pub fn round_half_away_pos(x: f64) -> i64 {
+    (x + 0.5).floor() as i64
+}
+
+#[inline]
+pub fn value_per_lot(px_tick: i64, inst: &Instrument) -> i64 {
+    px_tick * inst.tick_size * inst.lot_size * inst.contract_size
+}
+
+#[derive(Debug, Clone)]
+pub struct Order {
+    pub order_id: i64,
+    pub ts_send: i64,
+    pub send_bar: usize,
+    pub side: String,
+    pub qty_requested: i64,
+    pub px_requested: i64,
+    pub status: String, // pending|filled|cancelled|risk_rejected
+    pub reason: String,
+    pub ts_fill: i64,
+    pub qty_filled: i64,
+    pub px_filled: i64,
+    pub fee: i64,
+    pub intended_q_star: i64,
+    pub latency_ns: i64,
+    pub gap_ticks: i64,
+    pub slip_noise_z: f64,
+    pub draws_done: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Trade {
+    pub order_id: i64,
+    pub ts_send: i64,
+    pub ts_fill: i64,
+    pub side: String,
+    pub qty_requested: i64,
+    pub qty_filled: i64,
+    pub px_requested: i64,
+    pub px_filled: i64,
+    pub fee: i64,
+    pub liquidity: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Summary {
+    pub pnl_minor: i64,
+    pub return_bp: f64,
+    pub max_drawdown_bp: f64,
+    pub n_trades: usize,
+    pub turnover_lots: i64,
+    pub fees_minor: i64,
+    pub survived: bool,
+    pub terminated_reason: String,
+    pub sharpe_est: f64,
+    pub latency_p50_ns: f64,
+    pub latency_p95_ns: f64,
+    pub seed: u64,
+    pub episode_id: i64,
+    pub n_bars: usize,
+    pub n_orders: usize,
+    pub n_rejected: usize,
+    pub n_risk_clamped: usize,
+}
+
+pub struct EpisodeResult {
+    pub summary: Summary,
+    pub trades: Vec<Trade>,
+    pub orders: Vec<Order>,
+    pub equity: Vec<(i64, i64)>,
+}
+
+/// Observation passed to policies (§E3.3).
+/// E5-L2 feature vector (8, f32 after f64 computation). Order is part of the spec.
+pub fn features_at_fill(bars: &crate::types::Bars, fill_bar: usize, qty: i64,
+                        _inst: &Instrument, vol_mult: f64, slip_ticks: f64) -> [f32; 8] {
+    let c = &bars.close;
+    let v = &bars.volume;
+    let t = fill_bar;
+    let lo20 = t.saturating_sub(20);
+    let cnt20 = (t + 1 - lo20) as f64;
+    let adv = v[lo20..=t].iter().sum::<i64>() as f64 / cnt20;
+    let qty_over_adv = if adv > 0.0 { qty as f64 / adv } else { 0.0 };
+
+    let ret = |k: usize| -> f64 {
+        if k > t { return 0.0; }
+        let prev = c[t - k];
+        if prev <= 0 || c[t] <= 0 { 0.0 } else { (c[t] as f64 / prev as f64).ln() }
+    };
+    let vmean = |k: usize| -> f64 {
+        let lo = t.saturating_sub(k - 1);
+        let cnt = (t + 1 - lo) as f64;
+        v[lo..=t].iter().sum::<i64>() as f64 / cnt
+    };
+    let v5 = vmean(5);
+    let v20 = vmean(20);
+    let vratio = if v20 > 0.0 { v5 / v20 } else { 0.0 };
+    let bb = 0i64; // bars store bid/ask; use provided columns via Bars? handled by caller fields
+    let _ = bb;
+    let spread_bp = if bars.best_ask.len() > t && bars.best_bid.len() > t {
+        let ask = bars.best_ask[t]; let bid = bars.best_bid[t];
+        if c[t] > 0 && ask > bid { (ask - bid) as f64 / c[t] as f64 * 10000.0 } else { 0.0 }
+    } else { 0.0 };
+    [
+        (qty_over_adv) as f32,
+        (qty as f64 + 1.0).ln() as f32,
+        ret(5) as f32,
+        ret(20) as f32,
+        vratio as f32,
+        spread_bp as f32,
+        vol_mult as f32,
+        slip_ticks as f32,
+    ]
+}
+
+/// Observation passed to policies (§E3.3) — mirrors Python build_obs fields.
+pub struct Obs {
+    pub close_tick: f64,
+    pub t: f64,
+    pub position: i64,
+    pub cash: i64,
+    pub equity: i64,
+    pub initial_cash: i64,
+    pub dd_now_bp: f64,
+    pub flat_for_day: bool,
+    pub volume: f64,
+}
+
+pub trait Policy {
+    fn act(&mut self, obs: &Obs) -> f64;
+    fn set_mode(&mut self, _mode: &str) {}
+}
+
+pub struct NoPolicy;
+impl Policy for NoPolicy {
+    fn act(&mut self, _obs: &Obs) -> f64 {
+        0.0
+    }
+}
+
+pub struct DummySine {
+    pub period: i64,
+    pub amplitude: f64,
+    pub t: i64,
+}
+impl Policy for DummySine {
+    fn act(&mut self, _obs: &Obs) -> f64 {
+        let a = self.amplitude * (2.0 * std::f64::consts::PI * self.t as f64 / self.period as f64).sin();
+        self.t += 1;
+        a.clamp(-1.0, 1.0)
+    }
+}
+
+pub struct DummyChase {
+    pub ref_price: f64,
+}
+impl Policy for DummyChase {
+    fn act(&mut self, obs: &Obs) -> f64 {
+        ((self.ref_price - obs.close_tick) / (0.01 * self.ref_price)).tanh().clamp(-1.0, 1.0)
+    }
+}
+
+pub struct Scenario {
+    pub fee_mult: f64,
+    pub slip_ticks: f64,
+    pub noise_std: f64,
+    pub impact_lambda: f64,
+    pub gap_prob: f64,
+    pub gap_max_ticks: i64,
+    pub vol_values: Option<Vec<f64>>,
+    pub vol_switch_prob: f64,
+    pub vol_mult: f64,
+}
+
+fn scenario_draws(rand: &Option<Randomization>, rng: &mut SplitMix64) -> Scenario {
+    let mut sc = Scenario {
+        fee_mult: 1.0,
+        slip_ticks: f64::NAN, // resolved by caller against sim defaults
+        noise_std: f64::NAN,
+        impact_lambda: f64::NAN,
+        gap_prob: f64::NAN,
+        gap_max_ticks: -1,
+        vol_values: None,
+        vol_switch_prob: 0.0,
+        vol_mult: 1.0,
+    };
+    if let Some(rand) = rand {
+        if let Some(s) = &rand.scenarios {
+            if let Some(d) = s.get("fee_multiplier") {
+                sc.fee_mult = rng.uniform(d.low.unwrap(), d.high.unwrap());
+            }
+            if let Some(d) = s.get("slippage_ticks") {
+                sc.slip_ticks = rng.uniform_int(d.low.unwrap() as i64, d.high.unwrap() as i64) as f64;
+            }
+            if let Some(d) = s.get("slippage_noise_std") {
+                sc.noise_std = rng.uniform(d.low.unwrap(), d.high.unwrap());
+            }
+            if let Some(d) = s.get("impact_lambda") {
+                sc.impact_lambda = rng.uniform(d.low.unwrap(), d.high.unwrap());
+            }
+            if let Some(d) = s.get("gap_prob") {
+                sc.gap_prob = rng.uniform(d.low.unwrap(), d.high.unwrap());
+            }
+            if let Some(d) = s.get("gap_max_ticks") {
+                sc.gap_max_ticks = rng.uniform_int(d.low.unwrap() as i64, d.high.unwrap() as i64);
+            }
+            if let Some(d) = s.get("vol_regime_mult") {
+                let values = d.values.clone().unwrap();
+                let idx = rng.choice_index(values.len());
+                sc.vol_values = Some(values);
+                sc.vol_switch_prob = d.switch_prob.unwrap();
+                sc.vol_mult = sc.vol_values.as_ref().unwrap()[idx];
+            }
+        }
+    }
+    sc
+}
+
+fn percentile(sorted: &[i64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let p = ((sorted.len() - 1) as f64) * q;
+    let lo = p.floor() as usize;
+    let hi = p.ceil() as usize;
+    if lo == hi {
+        return sorted[lo] as f64;
+    }
+    sorted[lo] as f64 + ((sorted[hi] - sorted[lo]) as f64) * (p - lo as f64)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_episode(
+    bars: &crate::types::Bars,
+    inst: &Instrument,
+    sim: &SimConfig,
+    rand: &Option<Randomization>,
+    policy: &mut dyn Policy,
+    base_seed: u64,
+    episode_id: i64,
+    l2: Option<&mut dyn FnMut(&[f32; 8]) -> f32>,
+) -> EpisodeResult {
+    let mut rng = SplitMix64::new(derive_episode_seed(base_seed, episode_id as u64));
+    let mut l2 = l2;
+    let scen = scenario_draws(rand, &mut rng);
+
+    let fee_mult = scen.fee_mult;
+    let slip_ticks = if scen.slip_ticks.is_nan() { sim.exec.slippage_ticks } else { scen.slip_ticks };
+    let noise_std = if scen.noise_std.is_nan() { sim.exec.slippage_noise_std } else { scen.noise_std };
+    let impact_lambda = if scen.impact_lambda.is_nan() { sim.exec.impact_lambda } else { scen.impact_lambda };
+    let gap_prob = if scen.gap_prob.is_nan() { sim.exec.gap_prob } else { scen.gap_prob };
+    let gap_max_ticks = if scen.gap_max_ticks < 0 { sim.exec.gap_max_ticks } else { scen.gap_max_ticks };
+    let vol_values = scen.vol_values;
+    let vol_switch_prob = scen.vol_switch_prob;
+    let mut vol_mult = scen.vol_mult;
+
+    let ts = &bars.ts;
+    let op = &bars.open;
+    let cl = &bars.close;
+    let vol = &bars.volume;
+    let n = ts.len();
+    let bar_dur = if n >= 2 {
+        (1..n).map(|i| ts[i] - ts[i - 1]).min().unwrap()
+    } else {
+        60 * 1_000_000_000
+    };
+
+    let tick_size = inst.tick_size;
+    let lot_size = inst.lot_size;
+    let contract = inst.contract_size;
+    let fee_rate_bps = inst.fee_rate_bps as f64;
+
+    let mut cash = sim.initial_cash_minor;
+    let mut position: i64 = 0;
+    let mut peak = sim.initial_cash_minor;
+    let mut equity_day_start = sim.initial_cash_minor;
+    let mut cur_day = ts[0].div_euclid(DAY_NS);
+    let mut flat_for_day = false;
+    let mut max_dd_bp: f64 = 0.0;
+    let mut dd_now_bp: f64 = 0.0;
+    let v_max = sim.risk.v_max_minor;
+    let max_pos_lots = sim.risk.max_position_lots;
+    let max_lev = sim.risk.max_leverage;
+    let dd_limit_bp = sim.risk.max_drawdown_bp;
+    let daily_loss_limit = sim.risk.daily_loss_limit_minor;
+    let fill_model = sim.exec.fill_model.clone();
+
+    let mut orders: Vec<Order> = Vec::new();
+    let mut pending_id: Option<i64> = None;
+    let mut trades: Vec<Trade> = Vec::new();
+    let mut equity_curve: Vec<(i64, i64)> = Vec::new();
+    let mut next_order_id: i64 = 1;
+    let mut terminated_reason = "end_of_data".to_string();
+    let mut n_rejected: usize = 0;
+    let mut n_clamped: usize = 0;
+    let mut bar_returns: Vec<f64> = Vec::new();
+    let mut prev_equity = sim.initial_cash_minor;
+
+    let equity_at = |px: i64, c: i64, pos: i64| -> i64 { c + pos * (px * tick_size * lot_size * contract) };
+
+    for t in 0..n {
+        let close_t = cl[t];
+        let vpl_t = close_t * tick_size * lot_size * contract;
+        let ts_send = ts[t] + bar_dur - 1;
+
+        // --- E3.2: fills ---
+        if vol_values.is_some() {
+            let u = rng.next_f64();
+            if u < vol_switch_prob {
+                let idx = rng.choice_index(vol_values.as_ref().unwrap().len());
+                vol_mult = vol_values.as_ref().unwrap()[idx];
+            }
+        }
+
+        let process_pending = pending_id
+            .and_then(|pid| orders.iter().find(|o| o.order_id == pid))
+            .map(|p| p.status == "pending")
+            .unwrap_or(false);
+        if process_pending {
+        let pid = pending_id.unwrap();
+        if let Some(p) = orders.iter_mut().find(|o| o.order_id == pid) {
+            if !p.draws_done {
+                if let Some(rand) = rand {
+                    if let Some(s) = &rand.scenarios {
+                        if let Some(d) = s.get("latency_ns") {
+                            p.latency_ns = rng.uniform_int(d.low.unwrap() as i64, d.high.unwrap() as i64);
+                        }
+                    }
+                }
+                let gu = rng.next_f64();
+                if gu < gap_prob && gap_max_ticks > 0 {
+                    p.gap_ticks = rng.uniform_int(1, gap_max_ticks);
+                }
+                p.slip_noise_z = rng.next_gauss();
+                p.draws_done = true;
+            }
+            let ts_fill = p.ts_send + p.latency_ns;
+            let mut j = p.send_bar + 1;
+            while j < n && ts[j] < ts_fill {
+                j += 1;
+            }
+            if j >= n {
+                p.status = "cancelled".to_string();
+                p.reason = "beyond_data".to_string();
+            } else if j <= t {
+                let base = op[t];
+                let slip_fill = match fill_model.as_str() {
+                    "L0" => {
+                        let slip_raw = slip_ticks + p.gap_ticks as f64
+                            + p.slip_noise_z * noise_std * vol_mult;
+                        (slip_raw + 0.5).floor().max(0.0) as i64
+                    }
+                    "L1" => {
+                        let lo = p.send_bar.saturating_sub(19);
+                        let cnt = (p.send_bar + 1 - lo) as f64;
+                        let sum_v: i64 = vol[lo..p.send_bar + 1].iter().sum();
+                        let adv = sum_v as f64 / cnt;
+                        let imp = if adv > 0.0 { impact_lambda * (p.qty_requested as f64 / adv) } else { 0.0 };
+                        let slip_raw = slip_ticks + p.gap_ticks as f64 + imp
+                            + p.slip_noise_z * noise_std * vol_mult;
+                        (slip_raw + 0.5).floor().max(0.0) as i64
+                    }
+                    "L2" => {
+                        let feats = features_at_fill(bars, t, p.qty_requested, inst, vol_mult, slip_ticks);
+                        let pred = (l2.as_mut().expect("L2 fill model requires exec model closure"))(&feats);
+                        (pred + 0.5).floor().max(0.0) as i64
+                    }
+                    _ => panic!("unknown fill model"),
+                };
+                let sgn: i64 = if p.side == "buy" { 1 } else { -1 };
+                p.px_filled = base + sgn * slip_fill;
+                let unit_minor = p.px_filled * tick_size * lot_size * contract;
+                p.qty_filled = p.qty_requested;
+                p.ts_fill = ts_fill;
+                let notional = unit_minor * p.qty_filled;
+                p.fee = round_half_away_pos(fee_rate_bps * fee_mult * notional as f64 / 10000.0);
+                cash -= sgn * notional;
+                cash -= p.fee;
+                position += sgn * p.qty_filled;
+                p.status = "filled".to_string();
+                trades.push(Trade {
+                    order_id: p.order_id,
+                    ts_send: p.ts_send,
+                    ts_fill: p.ts_fill,
+                    side: p.side.clone(),
+                    qty_requested: p.qty_requested,
+                    qty_filled: p.qty_filled,
+                    px_requested: p.px_requested,
+                    px_filled: p.px_filled,
+                    fee: p.fee,
+                    liquidity: "taker".to_string(),
+                });
+            }
+        }
+        if pending_id
+            .and_then(|pid| orders.iter().find(|o| o.order_id == pid))
+            .map(|p| p.status == "filled")
+            .unwrap_or(false)
+        {
+            pending_id = None;
+        }
+        }
+
+        // --- E3.3/4: observation + policy ---
+        let mut a = 0.0f64;
+        if !matches!(sim.policy.kind.as_str(), "none") {
+            let obs = Obs {
+                close_tick: close_t as f64,
+                t: t as f64,
+                position,
+                cash,
+                equity: equity_at(close_t, cash, position),
+                initial_cash: sim.initial_cash_minor,
+                dd_now_bp,
+                flat_for_day,
+                volume: vol[t] as f64,
+            };
+            a = policy.act(&obs);
+            let mode = if dd_now_bp > sim.policy.switch_dd_bp as f64 { "risk_off" } else { "base" };
+            policy.set_mode(mode);
+        }
+
+        // --- E3.5: quantization / forced flatten / order creation ---
+        let mut order_created: Option<Order> = None;
+        let mut q_star: i64 = 0;
+        if flat_for_day {
+            if position != 0 {
+                let side = if position > 0 { "sell" } else { "buy" }.to_string();
+                let mut o = Order {
+                    order_id: next_order_id,
+                    ts_send,
+                    send_bar: t,
+                    side,
+                    qty_requested: position.abs(),
+                    px_requested: close_t,
+                    status: "pending".to_string(),
+                    reason: String::new(),
+                    ts_fill: 0,
+                    qty_filled: 0,
+                    px_filled: 0,
+                    fee: 0,
+                    intended_q_star: 0,
+                    latency_ns: 0,
+                    gap_ticks: 0,
+                    slip_noise_z: 0.0,
+                    draws_done: false,
+                };
+                next_order_id += 1;
+                o.intended_q_star = 0;
+                order_created = Some(o);
+            }
+        } else {
+            if vpl_t > 0 {
+                q_star = trunc_toward_zero((a * v_max as f64) / vpl_t as f64);
+            }
+            let dq = q_star - position;
+            let keep_pending = pending_id
+                .and_then(|pid| orders.iter().find(|o| o.order_id == pid))
+                .map(|p| p.status == "pending" && p.intended_q_star == q_star)
+                .unwrap_or(false);
+            if dq != 0 && !keep_pending {
+                let side = if dq > 0 { "buy" } else { "sell" }.to_string();
+                let o = Order {
+                    order_id: next_order_id,
+                    ts_send,
+                    send_bar: t,
+                    side,
+                    qty_requested: dq.abs(),
+                    px_requested: close_t,
+                    status: "pending".to_string(),
+                    reason: String::new(),
+                    ts_fill: 0,
+                    qty_filled: 0,
+                    px_filled: 0,
+                    fee: 0,
+                    intended_q_star: q_star,
+                    latency_ns: 0,
+                    gap_ticks: 0,
+                    slip_noise_z: 0.0,
+                    draws_done: false,
+                };
+                next_order_id += 1;
+                order_created = Some(o);
+            }
+        }
+
+        // replace rule: at most one pending order
+        if order_created.is_some() {
+            if let Some(pid) = pending_id {
+                if let Some(p) = orders.iter_mut().find(|o| o.order_id == pid) {
+                    if p.status == "pending" {
+                        p.status = "cancelled".to_string();
+                        p.reason = "replaced".to_string();
+                    }
+                }
+            }
+            pending_id = None;
+        }
+
+        // --- E3.6: risk layer (post-fill ledger) ---
+        if let Some(mut o) = order_created {
+            let eq_t = equity_at(close_t, cash, position);
+            if eq_t <= 0 {
+                o.status = "risk_rejected".to_string();
+                o.reason = "rejected_no_equity".to_string();
+                n_rejected += 1;
+            } else {
+                let mut dq = if o.side == "buy" { o.qty_requested } else { -o.qty_requested };
+                let mut q_target = if o.side == "buy" { position + dq } else { position - o.qty_requested };
+                let mut max_abs = if vpl_t > 0 { trunc_toward_zero((max_lev * eq_t as f64) / vpl_t as f64) } else { 0 };
+                if max_pos_lots > 0 {
+                    max_abs = max_abs.min(max_pos_lots);
+                }
+                if q_target.abs() > max_abs {
+                    q_target = if q_target >= 0 { max_abs } else { -max_abs };
+                    dq = q_target - position;
+                    o.qty_requested = dq.abs();
+                    if dq != 0 {
+                        o.side = if dq > 0 { "buy" } else { "sell" }.to_string();
+                    }
+                    o.reason = "risk_clamped".to_string();
+                    n_clamped += 1;
+                }
+                if o.side == "buy" && o.qty_requested > 0 {
+                    let reserved = match pending_id
+                        .and_then(|pid| orders.iter().find(|o| o.order_id == pid))
+                    {
+                        Some(p) if p.status == "pending" && p.side == "buy" => {
+                            p.qty_requested * value_per_lot(p.px_requested, inst)
+                        }
+                        _ => 0,
+                    };
+                    let available = cash - reserved;
+                    let affordable = if vpl_t > 0 { trunc_toward_zero(available as f64 / vpl_t as f64) } else { 0 };
+                    if o.qty_requested > affordable {
+                        o.qty_requested = (affordable).max(0);
+                        o.reason = "cash_clamped".to_string();
+                        n_clamped += 1;
+                    }
+                }
+                if o.qty_requested == 0 {
+                    o.status = "risk_rejected".to_string();
+                    if o.reason.is_empty() {
+                        o.reason = "zero_after_clamp".to_string();
+                    }
+                    n_rejected += 1;
+                }
+                if o.status != "risk_rejected" {
+                    o.status = "pending".to_string();
+                }
+            }
+            pending_id = if o.status == "pending" { Some(o.order_id) } else { None };
+            orders.push(o);
+        }
+
+        // --- E3.7: metrics & termination ---
+        let eq_now = equity_at(close_t, cash, position);
+        equity_curve.push((ts[t], eq_now));
+        if prev_equity > 0 {
+            bar_returns.push((eq_now - prev_equity) as f64 / prev_equity as f64);
+        } else {
+            bar_returns.push(0.0);
+        }
+        prev_equity = eq_now;
+        if eq_now > peak {
+            peak = eq_now;
+        }
+        if peak > 0 {
+            dd_now_bp = (peak - eq_now) as f64 / peak as f64 * 10000.0;
+            if dd_now_bp > max_dd_bp {
+                max_dd_bp = dd_now_bp;
+            }
+        }
+
+        let day = ts[t].div_euclid(DAY_NS);
+        if day != cur_day {
+            cur_day = day;
+            flat_for_day = false;
+            equity_day_start = eq_now;
+        } else if t == 0 {
+            equity_day_start = eq_now;
+        }
+
+        if cash < 0 {
+            terminated_reason = "bankruptcy".to_string();
+            break;
+        }
+        if dd_limit_bp > 0 && peak > 0 && (eq_now as f64) < peak as f64 * (1.0 - dd_limit_bp as f64 / 10000.0) {
+            terminated_reason = "max_drawdown".to_string();
+            break;
+        }
+        if daily_loss_limit > 0 && (eq_now - equity_day_start) < -daily_loss_limit {
+            flat_for_day = true;
+        }
+    }
+
+    if let Some(pid) = pending_id {
+        if let Some(p) = orders.iter_mut().find(|o| o.order_id == pid) {
+            if p.status == "pending" {
+                p.status = "cancelled".to_string();
+                p.reason = "episode_end".to_string();
+            }
+        }
+    }
+
+    let final_equity = equity_curve.last().map(|e| e.1).unwrap_or(sim.initial_cash_minor);
+    let pnl = final_equity - sim.initial_cash_minor;
+    let ret_bp = pnl as f64 / sim.initial_cash_minor as f64 * 10000.0;
+    let mean_r = if !bar_returns.is_empty() { bar_returns.iter().sum::<f64>() / bar_returns.len() as f64 } else { 0.0 };
+    let std_r = if bar_returns.len() > 1 {
+        let var = bar_returns.iter().map(|r| (r - mean_r) * (r - mean_r)).sum::<f64>()
+            / (bar_returns.len() - 1) as f64;
+        var.sqrt()
+    } else {
+        0.0
+    };
+    let sharpe = if std_r > 0.0 { mean_r / std_r * (sim.bars_per_year as f64).sqrt() } else { 0.0 };
+
+    let mut lats: Vec<i64> = orders.iter().filter(|o| o.status == "filled")
+        .map(|o| o.ts_fill - o.ts_send).collect();
+    lats.sort_unstable();
+
+    let summary = Summary {
+        pnl_minor: pnl,
+        return_bp: ret_bp,
+        max_drawdown_bp: max_dd_bp,
+        n_trades: trades.len(),
+        turnover_lots: trades.iter().map(|t| t.qty_filled).sum(),
+        fees_minor: trades.iter().map(|t| t.fee).sum(),
+        survived: terminated_reason == "end_of_data",
+        terminated_reason,
+        sharpe_est: sharpe,
+        latency_p50_ns: percentile(&lats, 0.50),
+        latency_p95_ns: percentile(&lats, 0.95),
+        seed: base_seed,
+        episode_id,
+        n_bars: equity_curve.len(),
+        n_orders: orders.len(),
+        n_rejected,
+        n_risk_clamped: n_clamped,
+    };
+
+    EpisodeResult { summary, trades, orders, equity: equity_curve }
+}

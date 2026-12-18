@@ -1,0 +1,7 @@
+{
+  "seed": 0,
+  "randomization": false,
+  "n_trades": 1,
+  "n_orders": 2,
+  "terminated": "bankruptcy"
+}

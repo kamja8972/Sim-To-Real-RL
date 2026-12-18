@@ -1,0 +1,16 @@
+[package]
+name = "engine-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "qt-engine"
+path = "src/main.rs"
+
+[dependencies]
+engine-core = { path = "../engine-core" }
+engine-io = { path = "../engine-io" }
+engine-mc = { path = "../engine-mc" }
+engine-ort = { path = "../engine-ort" }
+clap = { workspace = true }
+serde_json = { workspace = true }

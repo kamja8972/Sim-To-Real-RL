@@ -1,0 +1,128 @@
+"""qtresearch CLI (프롬프트 §5): prepare | train | export | evaluate | exec-model | t3.
+
+모든 경로는 --repo (기본: 현재 디렉터리에서 repo 루트 자동 탐색) 기준 상대경로.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+
+def _default_repo(start: str | None) -> str:
+    d = os.path.abspath(start or os.getcwd())
+    for _ in range(8):
+        if os.path.isdir(os.path.join(d, "specs")):
+            return d
+        d = os.path.dirname(d)
+    raise FileNotFoundError("repo root (specs/ directory) not found")
+
+
+def _extract_repo(argv: list[str]) -> tuple[list[str], str | None]:
+    """Pull --repo <path> out of argv regardless of position (before/after subcommand)."""
+    repo = None
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--repo" and i + 1 < len(argv):
+            repo = argv[i + 1]
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out, repo
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    argv, repo_from_argv = _extract_repo(argv)
+    p = argparse.ArgumentParser(prog="qtresearch",
+                                description="Python research studio for the sim-to-real quant system")
+    p.add_argument("--repo", default=repo_from_argv, help="repo root (auto-detected from specs/)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    prep = sub.add_parser("prepare", help="generate sample datasets + golden parity cases")
+    train_p = sub.add_parser("train", help="PPO training + ONNX export")
+    train_p.add_argument("--config", default="configs/sim_l0_tiny.toml")
+    train_p.add_argument("--rand", default=None)
+    train_p.add_argument("--steps", type=int, default=80000)
+    train_p.add_argument("--out", default="models/ppo_v1")
+    train_p.add_argument("--seed", type=int, default=42)
+    exp = sub.add_parser("export", help="export saved PPO model to ONNX + manifest")
+    exp.add_argument("--model-dir", default="models/ppo_v1")
+    exp.add_argument("--config", default="configs/sim_l0_tiny.toml")
+    ev = sub.add_parser("evaluate", help="evaluate an exported ONNX policy in the reference engine")
+    ev.add_argument("--model-dir", default="models/ppo_v1")
+    ev.add_argument("--config", default="configs/sim_l0_tiny.toml")
+    ev.add_argument("--rand", default=None)
+    ev.add_argument("--seed", type=int, default=999)
+    exm = sub.add_parser("exec-model", help="collect synthetic fills + train execution model (M4)")
+    exm.add_argument("--config", default="configs/sim_l1_rand_tiny.toml")
+    exm.add_argument("--rand", default="configs/randomization.toml")
+    exm.add_argument("--episodes", type=int, default=50)
+    exm.add_argument("--out", default="models/exec_v1")
+    t3p = sub.add_parser("t3", help="ONNX policy parity: Python vs Rust")
+    t3p.add_argument("--model-dir", default="models/ppo_v1")
+    t3p.add_argument("--config", default="configs/sim_l0_tiny.toml")
+
+    args = p.parse_args(argv)
+    repo = _default_repo(args.repo)
+    os.chdir(repo)
+    sys.path.insert(0, os.path.join(repo, "research", "src"))
+
+    if args.cmd == "prepare":
+        from qtresearch.dataio.generate import write_dataset, DATASETS
+        for name, (seed, days) in DATASETS.items():
+            write_dataset(os.path.join("data", name), seed, days)
+            print("wrote data/" + name)
+        import subprocess
+        r = subprocess.run([sys.executable, os.path.join("research", "tools", "make_golden.py")])
+        return r.returncode
+
+    if args.cmd == "train":
+        from qtresearch.policies.ppo import train, export_onnx
+        stats = train(_abs(args.config), _abs(args.rand) if args.rand else None,
+                      args.steps, _abs(args.out), seed=args.seed)
+        print("TRAIN_STATS", stats)
+        export_onnx(_abs(args.out), _abs(args.out), _abs(args.config))
+        print("EXPORT_OK ->", args.out)
+        return 0
+
+    if args.cmd == "export":
+        from qtresearch.policies.ppo import export_onnx
+        export_onnx(_abs(args.model_dir), _abs(args.model_dir), _abs(args.config))
+        print("EXPORT_OK ->", args.model_dir)
+        return 0
+
+    if args.cmd == "evaluate":
+        from qtresearch.policies.ppo import eval_onnx
+        res = eval_onnx(_abs(args.model_dir), _abs(args.config),
+                        _abs(args.rand) if args.rand else None, seed=args.seed)
+        print(json.dumps(res["summary"], indent=2, sort_keys=True))
+        return 0
+
+    if args.cmd == "exec-model":
+        from qtresearch.execmodel.model import collect_training_data, train_exec_model
+        X, Y, meta = collect_training_data(_abs(args.config), _abs(args.rand),
+                                           n_episodes=args.episodes)
+        print("COLLECT", meta)
+        stats = train_exec_model(X, Y, _abs(args.out))
+        print("EXEC_STATS", stats)
+        return 0
+
+    if args.cmd == "t3":
+        from qtresearch.tools import t3_onnx_parity
+        result = t3_onnx_parity.run_t3(_abs(args.model_dir), _abs(args.config))
+        return 0 if result["pass"] else 1
+
+    return 2
+
+
+def _abs(path: str) -> str:
+    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+
+
+import json  # noqa: E402  (used in evaluate)
+
+if __name__ == "__main__":
+    raise SystemExit(main())

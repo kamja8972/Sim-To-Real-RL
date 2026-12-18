@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "bars parquet schema v1",
+  "type": "object",
+  "required": [
+    "ts",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "best_bid",
+    "best_ask",
+    "bid_size",
+    "ask_size"
+  ],
+  "properties": {
+    "ts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "open": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "high": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "low": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "close": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "volume": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "best_bid": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "best_ask": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "bid_size": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "ask_size": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false
+}

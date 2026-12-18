@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "policy manifest v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "policy_id",
+    "feature_list",
+    "history_length",
+    "history_stride",
+    "normalization",
+    "action_space",
+    "action_quantization",
+    "onnx"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "policy_id": {
+      "type": "string"
+    },
+    "feature_list": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1
+    },
+    "history_length": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "history_stride": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "normalization": {
+      "type": "object",
+      "required": [
+        "mean",
+        "std"
+      ],
+      "properties": {
+        "mean": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "std": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "action_space": {
+      "type": "object",
+      "required": [
+        "dim",
+        "min",
+        "max"
+      ],
+      "properties": {
+        "dim": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "action_quantization": {
+      "type": "object",
+      "required": [
+        "v_max_minor"
+      ],
+      "properties": {
+        "v_max_minor": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "onnx": {
+      "type": "object",
+      "required": [
+        "file",
+        "sha256"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "framework": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

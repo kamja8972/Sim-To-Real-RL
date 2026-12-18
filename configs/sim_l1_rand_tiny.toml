@@ -1,0 +1,30 @@
+schema_version = 1
+
+[data]
+dir = "data/tiny"
+
+[episode]
+initial_cash_minor = 10_000_000
+instrument_id = 1
+
+[risk]
+v_max_minor = 5_000_000
+max_leverage = 1.5
+max_position_lots = 3
+daily_loss_limit_minor = 150_000
+max_drawdown_bp = 1_500
+
+[execution]
+fill_model = "L1"
+latency_ns = 50_000_000
+slippage_ticks = 2.0
+slippage_noise_std = 0.5
+impact_lambda = 0.001
+gap_prob = 0.01
+gap_max_ticks = 20
+
+[policy]
+type = "dummy_chase"
+
+[metrics]
+bars_per_year = 98_280

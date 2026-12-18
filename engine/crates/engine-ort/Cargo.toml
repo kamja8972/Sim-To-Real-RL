@@ -1,0 +1,12 @@
+[package]
+name = "engine-ort"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+engine-core = { path = "../engine-core" }
+ort = "2.0.0-rc.15"
+serde_json = { workspace = true }
+
+[features]
+default = []

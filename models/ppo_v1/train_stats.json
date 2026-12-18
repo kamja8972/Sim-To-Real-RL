@@ -1,0 +1,7 @@
+{
+  "train_seconds": 35.8,
+  "eval_steps": 390,
+  "eval_total_reward": 0.0009,
+  "eval_final_equity": 10014639,
+  "eval_terminated_reason": null
+}

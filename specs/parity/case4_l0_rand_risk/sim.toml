@@ -1,0 +1,33 @@
+schema_version = 1
+
+[data]
+dir = "data/tiny"
+
+[episode]
+initial_cash_minor = 10000000
+instrument_id = 1
+
+[risk]
+v_max_minor = 20000000
+max_leverage = 1.0
+max_position_lots = 2
+daily_loss_limit_minor = 60000
+max_drawdown_bp = 0
+
+[execution]
+fill_model = "L0"
+latency_ns = 0
+slippage_ticks = 1.0
+slippage_noise_std = 0.3
+impact_lambda = 0.0
+gap_prob = 0.0
+gap_max_ticks = 0
+
+[policy]
+type = "dummy_sine"
+[policy.params]
+period = 60
+amplitude = 1.0
+
+[metrics]
+bars_per_year = 98_280

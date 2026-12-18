@@ -1,0 +1,2 @@
+order_id,ts_send,ts_fill,side,qty_requested,qty_filled,px_requested,px_filled,fee,liquidity
+1,1767605519999999999,1767605519999999999,buy,67,67,148427,151397,2029,taker
