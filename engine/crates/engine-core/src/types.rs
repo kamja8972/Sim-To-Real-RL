@@ -132,7 +132,7 @@ pub struct ExecCfg {
     #[serde(default)]
     pub exec_model_path: String,
     /// Order type: "market" (default) | "limit" (D2/v1.2).
-    #[serde(default)]
+    #[serde(default = "default_order_type")]
     pub order_type: String,
     /// Limit-price offset in ticks (buy: -offset, sell: +offset).
     #[serde(default)]
@@ -143,6 +143,8 @@ pub struct ExecCfg {
 }
 
 fn default_participation() -> f64 { 1.0 }
+
+fn default_order_type() -> String { "market".to_string() }
 
 /// Policy selection block of sim_config.toml.
 #[derive(Debug, Clone, Deserialize)]
