@@ -451,6 +451,20 @@ class EpisodeRunner:
         info["obs"] = obs
         return info
 
+    def dump_bar_state(self) -> dict:
+        """Per-bar state for cross-language debugging (F1)."""
+        return {
+            "bar": self.t,
+            "rng_state": self._rng.state,
+            "position": self.position,
+            "cash": self.cash,
+            "equity": self.equity_at(self.cl[self.t]) if self.t >= 0 else self.sim.initial_cash_minor,
+            "n_orders": len(self.orders),
+            "n_trades": len(self.trades),
+            "pending_ids": list(self.pending_ids),
+            "terminated": self.terminated_reason,
+        }
+
     def result(self) -> EpisodeResult:
         for pid in self.pending_ids:
             p = self._order_by_id(pid)

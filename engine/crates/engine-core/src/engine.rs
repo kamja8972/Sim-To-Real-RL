@@ -279,7 +279,7 @@ pub struct Scenario {
 fn scenario_draws(rand: &Option<Randomization>, rng: &mut SplitMix64) -> Scenario {
     let mut sc = Scenario {
         fee_mult: 1.0,
-        slip_ticks: f64::NAN, // resolved by caller against sim defaults
+        slip_ticks: f64::NAN,
         noise_std: f64::NAN,
         impact_lambda: f64::NAN,
         gap_prob: f64::NAN,
