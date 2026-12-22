@@ -423,8 +423,7 @@ pub fn run_episode(
 
         // vol_switch draw (§E8 per-bar, before any order draws)
         if vol_values.is_some() {
-            let u = rng.next_f64();
-            let u = rng.next_f64();
+            let u = rng.next_f64();  // §E8: exactly ONE uniform per bar (parity w/ engine.py)
             if u < vol_switch_prob {
                 let idx = rng.choice_index(vol_values.as_ref().unwrap().len());
                 vol_mult = vol_values.as_ref().unwrap()[idx];
