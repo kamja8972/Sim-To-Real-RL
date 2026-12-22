@@ -72,6 +72,19 @@ def main(argv: list[str] | None = None) -> int:
     t3p = sub.add_parser("t3", help="ONNX policy parity: Python vs Rust")
     t3p.add_argument("--model-dir", default="models/ppo_v1")
     t3p.add_argument("--config", default="configs/sim_l0_tiny.toml")
+    ls = sub.add_parser("live-sync", help="4c-2: broker fills -> collect -> retrain -> gate -> deploy")
+    ls.add_argument("--broker", default="paper", choices=["paper", "csv"])
+    ls.add_argument("--csv", default=None, help="broker CSV export (for --broker csv)")
+    ls.add_argument("--paper-seed", type=int, default=7)
+    ls.add_argument("--config", default="configs/sim_l0_tiny.toml")
+    ls.add_argument("--log", default="data/live/fills_log.parquet")
+    ls.add_argument("--deploy-dir", default="models/exec_live")
+    ls.add_argument("--min-fills", type=int, default=32)
+    ls.add_argument("--epochs", type=int, default=300)
+    ls.add_argument("--tolerance", type=float, default=0.05)
+    ls.add_argument("--batch-fills", type=int, default=100)
+    rbk = sub.add_parser("live-rollback", help="4c-2: revert deployed exec model to the previous version")
+    rbk.add_argument("--deploy-dir", default="models/exec_live")
 
     args = p.parse_args(argv)
     repo = _default_repo(args.repo)
@@ -128,6 +141,28 @@ def main(argv: list[str] | None = None) -> int:
         from qtresearch.execmodel.ingest import train_from_fill_log
         stats = train_from_fill_log(_abs(args.log), _abs(args.config), _abs(args.out))
         print("RETRAIN_STATS", json.dumps(stats, indent=2))
+        return 0
+
+    if args.cmd == "live-sync":
+        from qtresearch.live.broker import build_broker
+        from qtresearch.live.pipeline import sync_and_deploy
+
+        def _factory(anchor_ts: int):
+            if args.broker == "paper":
+                return build_broker("paper", seed=args.paper_seed, start_ts=anchor_ts)
+            return build_broker("csv", csv_path=_abs(args.csv))
+
+        report = sync_and_deploy(repo, _abs(args.config), _abs(args.log),
+                                 _abs(args.deploy_dir), _factory,
+                                 min_fills=args.min_fills, epochs=args.epochs,
+                                 tolerance=args.tolerance, batch_fills=args.batch_fills)
+        print("LIVE_SYNC", json.dumps(report, indent=2, sort_keys=True))
+        return 0
+
+    if args.cmd == "live-rollback":
+        from qtresearch.live.pipeline import rollback
+        report = rollback(_abs(args.deploy_dir))
+        print("LIVE_ROLLBACK", json.dumps(report, indent=2, sort_keys=True))
         return 0
 
     if args.cmd == "t3":

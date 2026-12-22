@@ -82,8 +82,8 @@
 
 | 순서 | 작업 | 설명 |
 |---|---|---|
-| 1 | 멀티에셋 엔진 | 단일 자산 엔진을 N-자산으로 확장, 슬리브 간 공유 마진 |
-| 2 | 실거래 연동 | 브로커 API → 체결 로그 → 자동 재학습 → ONNX 재배포 파이프라인 |
+| 1 | ~~멀티에셋 엔진~~ **완료** (E14 v1.3, 패리티 13/13) | 단일 자산 엔진을 N-자산으로 확장, 슬리브 간 공유 마진 |
+| 2 | ~~실거래 연동~~ **완료** (`live-sync`/`live-rollback`) | 브로커 API → 체결 로그 → 자동 재학습 → ONNX 재배포 파이프라인 |
 | 3 | 성능 최적화 | ONNX 배치 추론, equity curve 병렬화, 메모리맵 데이터 로딩 |
 | 4 | 계층형 RL | 레짐 상위 정책 + 하위 기술 선택, PPO upper-level training |
 | 5 | 온라인 적응 | rolling window 재학습, concept drift 감지, 자동 롤백 |
@@ -99,6 +99,16 @@
   (case13: 2자산 공유 계좌 65 trades, Rust=Python 완전 일치) + cargo test 5 + pytest 7
 - ✅ Stage C: CI 무수정 달성 — make_golden이 data/multi2를 자체 생성하므로
   기존 "Generate datasets + golden" 단계가 그대로 멀티 케이스를 커버한다
+
+### Phase 4c-2 (실거래 연동) 완료
+
+- `qtresearch/live/broker.py`: BrokerAdapter 인터페이스 + 결정론적 PaperBroker
+  (per-fill 시드 파생, 상태 없음 → fetch_fills 순수 함수) + 범용 CsvBroker
+- `qtresearch/live/pipeline.py`: `sync_and_deploy` — fetch → collect_fills →
+  staging 재학습 → **홀드아웃 MAE 검증 게이트**(staged ≤ current×(1+tol) 아니면 보류) →
+  버전 승격(vN+1 + manifest) + current/ 스왑 배포. `rollback` — 이전 버전 복원
+- CLI: `live-sync` (paper|csv 브로커), `live-rollback`
+- 테스트: 브로커 결정론·중복 제거, v1→v2 승격+롤백, 게이트 거부(tolerance=-10 결정론) — **10 passed**
 
 ## 5. 핵심 설계 결정 기록
 
