@@ -73,7 +73,7 @@
 
 | 순서 | 작업 | 예상 시간 |
 |---|---|---|
-| 1 | GitHub push + Actions — push 완료 (kamja8972/Sim-To-Real-RL, 공개 repo). run #1 실패 원인 특정·수정: T3가 `qt-engine.exe` 하드코딩 → Linux 러너에서 file-not-found (T2 패리티 12/12·cargo test·pytest는 전부 통과). 수정 커밋 `b48e8b4` push, run #2 확인 중 | ⏳ |
+| 1 | GitHub push + Actions **완료** (2026-12-19): kamja8972/Sim-To-Real-RL push, CI run #2/#3 **success** (Windows+Ubuntu). run #1 실패(T3 `qt-engine.exe` 하드코딩 → Linux file-not-found) 수정 커밋 `b48e8b4`. Ubuntu에서도 T2 패리티 12/12·cargo test·pytest·T3 전부 통과 | ✅ |
 | 2 | `make demo` 단일 커맨드 풀사이클 (-Full 플래그로 학습 포함) | 1h |
 | 3 | ~~deny(missing_docs)를 engine-cli로 확장~~ **완료** (2026-12-19): crate doc 보강 + `#![deny(missing_docs)]`, 빌드 검증 | ✅ |
 | 4 | ~~부하 테스트~~ **완료** (2026-12-19): standard 20k eps → **12,891 eps/s** (286 trades/ep, 1.55s) / stress 5k eps → **498 eps/s** (3,108 trades/ep, 10.04s). Parquet·JSON·report 출력 정상, survival 100%, rayon 병렬 안정 | ✅ |
