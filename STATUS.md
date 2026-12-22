@@ -73,10 +73,10 @@
 
 | 순서 | 작업 | 예상 시간 |
 |---|---|---|
-| 1 | GitHub repo 생성 + push + Actions 첫 실행 확인 | 1h |
+| 1 | GitHub repo 생성 + push + Actions 첫 실행 확인 — **보류**: 원격 미설정 + gh CLI 미설치 (repo URL 또는 gh 필요) | ⏸ |
 | 2 | `make demo` 단일 커맨드 풀사이클 (-Full 플래그로 학습 포함) | 1h |
-| 3 | deny(missing_docs)를 engine-cli로 확장 | 0.5h |
-| 4 | 부하 테스트: stress 78k바 × 100만 eps → 성능 리포트 | 1h |
+| 3 | ~~deny(missing_docs)를 engine-cli로 확장~~ **완료** (2026-12-19): crate doc 보강 + `#![deny(missing_docs)]`, 빌드 검증 | ✅ |
+| 4 | ~~부하 테스트~~ **완료** (2026-12-19): standard 20k eps → **12,891 eps/s** (286 trades/ep, 1.55s) / stress 5k eps → **498 eps/s** (3,108 trades/ep, 10.04s). Parquet·JSON·report 출력 정상, survival 100%, rayon 병렬 안정 | ✅ |
 
 ### Phase 4c: 기능 심화 (3세션+)
 

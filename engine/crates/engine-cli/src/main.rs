@@ -1,4 +1,7 @@
-//! qt-engine CLI: simulate | parity | report
+//! qt-engine CLI: simulate | parity | eval-policy | portfolio | report | mc.
+//! Documentation is enforced crate-wide (`deny(missing_docs)`), matching the
+//! engine-core/engine-io/engine-ort/engine-mc library crates.
+#![deny(missing_docs)]
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
