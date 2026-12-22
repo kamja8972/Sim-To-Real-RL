@@ -143,6 +143,10 @@ def build_policy(sim, first_close: float, bars: dict | None = None,
                         initial_cash=sim.initial_cash_minor)
         c = Composite(base, ro)
         return c, c
+    if t == "hrl":
+        from qtresearch.policies.hrl import HierarchicalPolicy
+        pol = HierarchicalPolicy(sim.policy_path, bars=bars, inst=inst, sim=sim)
+        return pol, pol
     raise ValueError(f"unknown policy type: {t}")
 
 

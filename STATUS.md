@@ -85,7 +85,7 @@
 | 1 | ~~멀티에셋 엔진~~ **완료** (E14 v1.3, 패리티 13/13) | 단일 자산 엔진을 N-자산으로 확장, 슬리브 간 공유 마진 |
 | 2 | ~~실거래 연동~~ **완료** (`live-sync`/`live-rollback`) | 브로커 API → 체결 로그 → 자동 재학습 → ONNX 재배포 파이프라인 |
 | 3 | ~~성능 최적화~~ **완료** (동적 배치 export·bisect 매핑·mmap) | ONNX 배치 추론, equity curve 병렬화(Rust rayon으로 기 충족), 메모리맵 데이터 로딩 |
-| 4 | 계층형 RL | 레짐 상위 정책 + 하위 기술 선택, PPO upper-level training |
+| 4 | ~~계층형 RL~~ **완료** (E15 v1.4, `train-upper` + policy type `hrl`) | 레짐 상위 정책 + 하위 기술 선택, PPO upper-level training |
 | 5 | ~~온라인 적응~~ **완료** (`live-sync` 확장: window/drift/auto-rollback) | rolling window 재학습, concept drift 감지, 자동 롤백 |
 
 ### Phase 4c-1 (멀티에셋 엔진) 진행 상태 — commit 42da724
@@ -142,6 +142,17 @@
 - **mmap**: dataio parquet 로딩 `memory_map=True`
 - equity curve 병렬화는 Rust MC의 rayon 에피소드 병렬로 이미 충족
 - pytest 13 passed (동적 배치 모델 입력 ['batch', 8] 확인)
+
+### Phase 4c-4 (계층형 RL) 완료
+
+- E15 스펙 (v1.4, Python 전용): 레짐 피처(7차원) → 라우터 ONNX argmax → K개 결정론적
+  스킬(sine/chase/flat, 결정 시점마다 새 인스턴스) 선택, decision_interval 기본 20바
+- `policies/hrl.py`: `UpperLevelEnv`(검증된 EpisodeRunner를 결정 간격으로 래핑하는
+  gymnasium env, 보상 = 구간 Δequity − turnover 페널티) + `train_upper`(SB3 PPO
+  Discrete) + 라우터 export(동적 배치) + `HierarchicalPolicy`(engine_ref 평가 정책)
+- CLI: `train-upper` / policy type `hrl` (schema enum 추가)
+- 테스트: 스킬 결정론, env 스모크, 학습→export→hrl 에피소드 엔디-투-엔디 결정론 — **16 passed**
+- Rust 미러·골든 케이스는 후속 버전 (스펙에 명시)
 
 ## 5. 핵심 설계 결정 기록
 

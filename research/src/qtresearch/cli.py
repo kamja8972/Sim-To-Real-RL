@@ -91,6 +91,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="4c-5: current/baseline holdout MAE ratio that flags drift")
     rbk = sub.add_parser("live-rollback", help="4c-2: revert deployed exec model to the previous version")
     rbk.add_argument("--deploy-dir", default="models/exec_live")
+    tu = sub.add_parser("train-upper", help="4c-4: PPO upper-level (skill router) training")
+    tu.add_argument("--config", default="configs/sim_l0_tiny.toml")
+    tu.add_argument("--steps", type=int, default=4096)
+    tu.add_argument("--interval", type=int, default=20)
+    tu.add_argument("--out", default="models/hrl_v1")
+    tu.add_argument("--seed", type=int, default=42)
 
     args = p.parse_args(argv)
     repo = _default_repo(args.repo)
@@ -172,6 +178,13 @@ def main(argv: list[str] | None = None) -> int:
         from qtresearch.live.pipeline import rollback
         report = rollback(_abs(args.deploy_dir))
         print("LIVE_ROLLBACK", json.dumps(report, indent=2, sort_keys=True))
+        return 0
+
+    if args.cmd == "train-upper":
+        from qtresearch.policies.hrl import train_upper
+        stats = train_upper(_abs(args.config), args.steps, _abs(args.out),
+                            seed=args.seed, decision_interval=args.interval)
+        print("UPPER_STATS", json.dumps(stats, indent=2, sort_keys=True))
         return 0
 
     if args.cmd == "t3":

@@ -248,5 +248,36 @@ N개 자산이 **하나의 계좌**(공유 현금·증거금)에서 거래되는
 - summary/equity는 계좌 기준 단일 모드와 동일 스키마.
 - **단일 모드 출력은 v1.2와 바이트 동일**(기존 golden 유지).
 
+## E15. 계층형 정책 — 스킬 라우터 (v1.4, Python 전용)
+
+상위 정책이 **레짐 피처**를 보고 K개의 결정론적 하위 스킬 중 하나를 선택하는 계층 구조.
+상위 정책은 SB3 PPO(Discrete)로 학습하고, 라우터(router.onnx, logits)만 배포한다.
+**v1.4는 Python 레퍼런스 전용** — Rust 미러·골든 케이스는 후속 버전.
+
+### E15.1 하위 스킬 (결정론, 새 인스턴스 = 옵션 리셋 의미론)
+- `sine`: `a = amplitude × sin(2π·t/period)` (기본 period=200, amplitude=0.6; 내부 카운터)
+- `chase`: `a = tanh((ref − close) / (0.01 × ref))`, ref = 에피소드 첫 close (평균회귀)
+- `flat`: `a = 0`
+- 스킬 선택 시점마다 선택된 스킬의 **새 인스턴스**를 활성화한다.
+
+### E15.2 레짐 피처 (7차원, 고정 순서 — envs.compute_features 재사용)
+`[log_ret_1, log_ret_5, log_ret_20, vol_20, pos_frac, unreal_bp, dd_norm]`
+- 앞 6개는 §E3.3 관측에서 계산 (`envs.sim_env.compute_features`와 동일 공식)
+- `dd_norm = dd_now_bp / 1000`
+
+### E15.3 상위 정책 (라우터)
+- **결정 간격**: `decision_interval` 바마다(기본 20, t % interval == 0) 라우터 실행:
+  레짐 피처 → router.onnx → **argmax(logits)** 로 스킬 선택. 나머지 바는 활성 스킬이
+  행동을 생성한다. 라우터 입력 [batch, 7], 출력 logits [batch, K] (동적 배치).
+- 학습: SB3 PPO (MlpPolicy, Discrete(K)), `UpperLevelEnv` — 엔진 에피소드를
+  `decision_interval` 바 단위로 래핑, 보상 = 구간 Δequity(bp)/100 − 0.01×Σ|dq|,
+  종료 = 파산/최대낙폭(terminated) 또는 데이터 끝(truncated).
+
+### E15.4 배포 포맷 (models/<hrl_dir>/)
+- `router.onnx`: 레짐 피처(7) → logits(K)
+- `manifest.json`: `{skills: [이름...], decision_interval, feature_list, router: {file, sha256}}`
+- 평가: policy.type = "hrl", policy.path = 라우터 디렉터리.
+
+변경 이력: v1.4 (2026-12-19) E15 계층형 정책(스킬 라우터, Python 전용) 추가.
 변경 이력: v1.3 (2026-12-19) E14 멀티에셋 엔진 추가.
 변경 이력: v1.2 (2026-12-19) E13 주문 유형 확장 추가.
