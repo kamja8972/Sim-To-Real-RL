@@ -161,6 +161,10 @@
 - `trades.csv` (체결 목록): 헤더 순서
   `order_id,ts_send,ts_fill,side,qty_requested,qty_filled,px_requested,px_filled,fee,liquidity`
   - side ∈ {buy,sell}, liquidity ∈ {taker} (v1 시장가만). px_requested = 주문 발화 바 close.
+  - **체결 이벤트 단위 레코드 (부분체결 포함)**: 한 주문이 여러 바에 걸쳐 체결되면 바당 1레코드.
+    qty_requested/qty_filled/fee는 해당 이벤트 값. ts_fill은 주문 ts_fill과 동일 공식
+    (market: `ts_send + latency_ns`, limit: `ts[j] + bar_dur - 1`). 미체결 주문은 레코드 없음.
+    `n_trades` = 이 레코드 총수 (§E7 요약과 일치).
 - `summary.json`: §E7 메트릭 전부 + `seed, episode_id, terminated_reason, n_bars, n_orders, n_rejected, n_risk_clamped`.
 - orders 기록(디버그): `orders.csv`: `order_id,ts_send,side,qty_requested,px_requested,status(filled|cancelled|risk_rejected),reason`
 

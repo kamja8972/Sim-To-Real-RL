@@ -265,7 +265,7 @@ class EpisodeRunner:
                 self.last_dq_exec = sgn * fill_qty
                 self.trades.append({
                     "order_id": p.order_id, "ts_send": p.ts_send,
-                    "ts_fill": self.ts[k] + (self.bar_dur - 1 if self.order_type == "limit" else p.latency_ns),
+                    "ts_fill": p.ts_fill,  # per-event value (assigned above); same formula as order ts_fill
                     "side": p.side, "qty_requested": fill_qty,
                     "qty_filled": fill_qty, "px_requested": p.px_requested,
                     "px_filled": fill_px, "fee": fee, "liquidity": "taker",
@@ -502,12 +502,9 @@ class EpisodeRunner:
             "n_rejected": self.n_rejected,
             "n_risk_clamped": self.n_clamped,
         }
-        trades_out = [{
-            "order_id": o.order_id, "ts_send": o.ts_send, "ts_fill": o.ts_fill,
-            "side": o.side, "qty_requested": o.qty_requested, "qty_filled": o.qty_filled,
-            "px_requested": o.px_requested, "px_filled": o.px_filled, "fee": o.fee,
-            "liquidity": "taker",
-        } for o in self.orders if o.status == "filled"]
+        # E13/D2 parity: trades are per fill-event records (partial fills
+        # included), identical to engine-core trades.push(Trade{..}) per fill.
+        trades_out = [dict(tr) for tr in self.trades]
         orders_out = [{
             "order_id": o.order_id, "ts_send": o.ts_send, "side": o.side,
             "qty_requested": o.qty_requested, "px_requested": o.px_requested,

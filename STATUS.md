@@ -37,20 +37,23 @@
 | 테스트 | 케이스 수 | PASS | FAIL |
 |---|---|---|---|
 | T1 스키마 (Python↔Rust) | 1 | ✅ | — |
-| T2 엔진 패리티 | 12 | **9** | **3** |
+| T2 엔진 패리티 | 12 | **10** | **2** |
 | T3 ONNX 정책 (3모델) | 3 | ✅ 전부 diff=0.0 | — |
 | T4 재현성 | 2 | ✅ | — |
 | RNG known-answer | 2 | ✅ | — |
 | cargo test | 5 | ✅ | — |
 | pytest | 5 | ✅ | — |
 
-### T2 잔여 3케이스 상세
+### T2 잔여 2케이스 상세
 
 | 케이스 | 원인 | 조사 상태 |
 |---|---|---|
 | case3 (L1+latency rand) | latency draw 값이 Python과 다름 — RNG 스트림 위치 차이 | 트레이싱 완료, 크로스언어 스텝 디버거 필요 |
 | case4 (gap+rand) | latency+slippage 동시 차이 — case3과 동일 구조 | 동일 |
-| case11 (partial fills) | 체결 수 238 vs 305 — Rust fill scan이 Python보다 많은 바에서 체결 | `last_scan_bar = k+1` vs `= t+1` 로직 차이 추정 |
+
+> case11 (partial fills) 해결 (2026-12-19): 원인은 Rust가 아니라 Python 레퍼런스
+> `result()`가 `status=="filled"` 주문만 trades로 재투영해 부분체결 레코드를 누락한 것.
+> 체결 이벤트 단위 레코드(§E11)로 수정 → 305건 완전 일치.
 
 ## 4. 향후 진행 계획
 
@@ -61,7 +64,7 @@
 | 1 | 크로스언어 스텝 디버거 구축: 양쪽 엔진을 동일 시드로 바 단위 실행, 각 바의 (RNG state, fills, orders) JSON 덤프 → 자동 비교 스크립트 | 1h |
 | 2 | case3 스텝 비교 → 첫 어긋남 바·원인 특정 → Rust 수정 | 1h |
 | 3 | case4 재검증 (case3 수정이 전파되는지) | 0.5h |
-| 4 | case11 스텝 비교 → fill scan 범위 로직 정렬 → Rust 수정 | 1h |
+| 4 | ~~case11 스텝 비교~~ **완료**: Python trades_out 부분체결 누락 수정 (Rust 변경 없음) | ✅ |
 | 5 | 12케이스 전부 PASS 확인 + 전 테스트 재실행 | 0.5h |
 
 **목표: 12/12 패리티 PASS — v1.2 완전신뢰 상태 달성**
