@@ -200,6 +200,9 @@ pub struct EpisodeCfg {
     /// Instrument to simulate (default 1).
     #[serde(default = "default_instrument")]
     pub instrument_id: i32,
+    /// Multi-asset instrument list (E14); empty = single-asset mode.
+    #[serde(default)]
+    pub instruments: Vec<i32>,
 }
 
 /// Default instrument id for sim configs.
@@ -251,6 +254,8 @@ pub struct SimConfig {
     pub initial_cash_minor: i64,
     /// Instrument to simulate.
     pub instrument_id: i32,
+    /// Multi-asset instrument list (E14); empty = single-asset mode.
+    pub instruments: Vec<i32>,
     /// Risk limits.
     pub risk: RiskCfg,
     /// Execution parameters.
@@ -269,6 +274,7 @@ impl SimConfig {
         SimConfig {
             initial_cash_minor: raw.episode.initial_cash_minor,
             instrument_id: raw.episode.instrument_id,
+            instruments: raw.episode.instruments,
             risk: raw.risk,
             exec: raw.execution,
             policy: raw.policy,

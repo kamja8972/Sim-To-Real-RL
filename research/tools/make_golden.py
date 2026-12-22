@@ -29,8 +29,13 @@ def make_case(name: str, sim_toml: str, rand_toml: str | None, seed: int) -> Non
     rand_path = os.path.join(case_dir, "randomization.toml") if rand_toml else None
     res = R.run_from_config(os.path.join(case_dir, "sim.toml"), rand_path, seed, 0)
     exp = os.path.join(case_dir, "expected")
-    R.dio.write_trades_csv(os.path.join(exp, "trades.csv"), res.trades)
-    R.dio.write_orders_csv(os.path.join(exp, "orders.csv"), res.orders)
+    if res.trades and "instrument_id" in res.trades[0]:
+        # E14 multi-asset case: instrument_id-prefixed CSVs (E14.4)
+        R.dio.write_trades_csv_multi(os.path.join(exp, "trades.csv"), res.trades)
+        R.dio.write_orders_csv_multi(os.path.join(exp, "orders.csv"), res.orders)
+    else:
+        R.dio.write_trades_csv(os.path.join(exp, "trades.csv"), res.trades)
+        R.dio.write_orders_csv(os.path.join(exp, "orders.csv"), res.orders)
     R.dio.write_summary_json(os.path.join(exp, "summary.json"), res.summary)
     R.dio.write_equity_csv(os.path.join(exp, "equity.csv"), res.equity)
     # case meta for harnesses
@@ -83,6 +88,38 @@ bars_per_year = 98_280
 """
 
 RAND_TOML = open(os.path.join(REPO, "configs", "randomization.toml"), encoding="utf-8").read()
+
+MULTI_SIM_TOML = """schema_version = 1
+
+[data]
+dir = "data/multi2"
+
+[episode]
+initial_cash_minor = 10_000_000
+instruments = [1, 2]
+
+[risk]
+v_max_minor = 3_000_000
+max_leverage = 2.0
+max_position_lots = 0
+daily_loss_limit_minor = 200_000
+max_drawdown_bp = 3_000
+
+[execution]
+fill_model = "L0"
+latency_ns = 0
+slippage_ticks = 1.0
+slippage_noise_std = 0.0
+impact_lambda = 0.0
+gap_prob = 0.0
+gap_max_ticks = 0
+
+[policy]
+type = "dummy_sine_multi"
+
+[metrics]
+bars_per_year = 98_280
+"""
 
 cases = [
     ("case1_l0_sine",
@@ -348,8 +385,15 @@ type = "dummy_chase"
 bars_per_year = 98_280
 ''',
      None, 21),
+    ("case13_multi2_shared_account", MULTI_SIM_TOML, None, 42),
 ]
 
 if __name__ == "__main__":
+    # E14 case13 prerequisite: idempotent multi dataset (aligned ts grid, deterministic).
+    from qtresearch.dataio.generate import write_multi_dataset
+    write_multi_dataset(os.path.join(REPO, "data", "multi2"), 4, [
+        {"instrument_id": 1, "seed": 11, "price0": 1_500_000, "symbol": "SIM/USD"},
+        {"instrument_id": 2, "seed": 99, "price0": 900_000, "symbol": "ALT/USD"},
+    ])
     for name, toml, rand, seed in cases:
         make_case(name, toml, rand, seed)

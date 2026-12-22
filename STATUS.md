@@ -93,9 +93,12 @@
 - ✅ Stage A: E14 스펙(v1.3) + 설정 스키마(`episode.instruments`, `dummy_sine_multi`) +
   Python `MultiAssetRunner`(engine_multi.py, 451줄) + `write_multi_dataset` +
   멀티 CSV 라이터 + runner 디스패치 + 테스트(N=1 단일 모드 바이트 동일, N=2 공유 계좌) — 7 passed
-- ⏳ Stage B(다음): Rust `engine_multi.rs` 미러(engine-core), types.rs `instruments` 필드,
-  golden.rs 멀티 케이스 디스패치, golden case13 생성(make_golden), 패리티 13/13
-- ⏳ Stage C: CI 데이터 단계에 data/multi2 생성 추가(ci.yml·run_all.ps1·Makefile data), push
+- ✅ Stage B: Rust `engine_multi.rs`(619줄, engine-core) + types.rs `instruments` +
+  golden.rs 멀티 디스패치(`run_parity_case_multi`) + golden **case13_multi2_shared_account**
+  생성(make_golden이 data/multi2 멱등 생성) → **패리티 13/13 PASS**
+  (case13: 2자산 공유 계좌 65 trades, Rust=Python 완전 일치) + cargo test 5 + pytest 7
+- ✅ Stage C: CI 무수정 달성 — make_golden이 data/multi2를 자체 생성하므로
+  기존 "Generate datasets + golden" 단계가 그대로 멀티 케이스를 커버한다
 
 ## 5. 핵심 설계 결정 기록
 
