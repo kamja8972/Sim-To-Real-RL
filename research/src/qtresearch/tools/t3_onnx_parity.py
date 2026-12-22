@@ -42,7 +42,9 @@ def run_t3(model_dir: str, config_path: str) -> dict:
     with open(py_act_path, "w", encoding="utf-8") as f:
         json.dump({"rows": n, "data": res["actions"]}, f)
 
-    exe = os.path.join(ENGINE, "target", "release", "qt-engine.exe")
+    # Linux CI builds `qt-engine` (no extension); Windows builds `qt-engine.exe`.
+    exe = os.path.join(ENGINE, "target", "release",
+                       "qt-engine.exe" if os.name == "nt" else "qt-engine")
     cmd = [exe, "eval-policy", "--model-dir", model_dir, "--obs", obs_path, "--out", rs_act_path]
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=ENGINE)
     if r.returncode != 0:
