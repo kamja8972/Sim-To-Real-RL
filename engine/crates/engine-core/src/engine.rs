@@ -404,8 +404,6 @@ pub fn run_episode(
     let mut next_order_id: i64 = 1;
     let mut terminated_reason = "end_of_data".to_string();
     let mut n_rejected: usize = 0;
-    let mut last_fee: i64 = 0;
-    let mut last_dq_exec: i64 = 0;
     let mut n_clamped: usize = 0;
     let mut bar_returns: Vec<f64> = Vec::new();
     let mut prev_equity = sim.initial_cash_minor;
@@ -546,8 +544,6 @@ pub fn run_episode(
                 cash -= sgn * notional;
                 cash -= fee;
                 position += sgn * fill_qty;
-                last_fee = fee;
-                last_dq_exec = sgn * fill_qty;
                 trades.push(Trade {
                     order_id: orders[idx].order_id,
                     ts_send: orders[idx].ts_send,
@@ -636,7 +632,7 @@ pub fn run_episode(
             });
             if dq != 0 && !keep_pending {
                 let side = if dq > 0 { "buy" } else { "sell" }.to_string();
-                let mut o = Order {
+                let o = Order {
                     order_id: next_order_id,
                     ts_send,
                     send_bar: t,

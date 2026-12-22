@@ -59,12 +59,8 @@ enum Cmd {
 /// D3 portfolio plan: [[sleeve]] entries with config/policy/seed/episodes/weight.
 #[derive(serde::Deserialize)]
 struct PortfolioPlan {
-    #[serde(default = "default_plan_version")]
-    schema_version: i64,
     sleeve: Vec<Sleeve>,
 }
-
-fn default_plan_version() -> i64 { 1 }
 
 #[derive(serde::Deserialize)]
 struct Sleeve {
@@ -84,7 +80,6 @@ fn default_episodes() -> usize { 1000 }
 fn default_weight() -> f64 { 1.0 }
 
 fn run_portfolio(plan_path: &std::path::Path, out_dir: &std::path::Path) -> Result<(), String> {
-    use std::sync::Arc;
     let raw = std::fs::read_to_string(plan_path).map_err(|e| e.to_string())?;
     let plan: PortfolioPlan = toml::from_str(&raw).map_err(|e| format!("plan toml: {}", e))?;
     if plan.sleeve.is_empty() {
@@ -224,7 +219,7 @@ fn main() {
             println!("all parity cases passed");
         }
         Cmd::EvalPolicy { model_dir, obs, out } => {
-            let mut sess = engine_ort::OnnxSession::load(&model_dir)
+            let sess = engine_ort::OnnxSession::load(&model_dir)
                 .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); });
             let txt = std::fs::read_to_string(&obs).unwrap();
             let v: serde_json::Value = serde_json::from_str(&txt).unwrap();

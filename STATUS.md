@@ -110,6 +110,14 @@
 - CLI: `live-sync` (paper|csv 브로커), `live-rollback`
 - 테스트: 브로커 결정론·중복 제거, v1→v2 승격+롤백, 게이트 거부(tolerance=-10 결정론) — **10 passed**
 
+### 위생 번들 (2026-12-19, 권장 순서 1+2)
+
+- ✅ 러너 경고 정리: engine.rs dead 변수(last_fee/last_dq_exec)·불필요 mut 제거,
+  engine-ort dead field(has_v2) 제거, engine-cli unused import/mut/dead field 제거
+  → **cargo build 경고 0개** (회귀 없음: parity 13/13 + cargo test 5 유지)
+- ✅ README.md 전면 갱신: CI 배지, 13케이스 패리티(멀티 E14 포함), 라이브 루프,
+  현재 성능 수치, Phase 4a~4c-2 상태 테이블
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |

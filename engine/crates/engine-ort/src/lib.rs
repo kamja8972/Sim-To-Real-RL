@@ -172,8 +172,6 @@ pub struct OnnxPolicy {
     hist_len: usize,
     /// History stride from manifest.
     hist_stride: usize,
-    /// Whether the feature set includes v2 order-book features.
-    has_v2: bool,
 }
 
 impl OnnxPolicy {
@@ -196,11 +194,10 @@ impl OnnxPolicy {
             .iter().map(|v| v.as_f64().unwrap_or(1.0) as f32).collect();
         let hist_len = m["history_length"].as_u64().unwrap_or(0) as usize;
         let hist_stride = m["history_stride"].as_u64().unwrap_or(1).max(1) as usize;
-        let has_v2 = features.iter().any(|f| f == "spread_bp" || f == "depth_imbalance");
-        let sess = cached_session(&model_dir.join("policy.onnx"))?;
+            let sess = cached_session(&model_dir.join("policy.onnx"))?;
         Ok(OnnxPolicy {
             sess, features, mean, std, bars, tick_mul, initial_cash,
-            prev_action: 0.0, hist: Vec::new(), hist_len, hist_stride, has_v2,
+            prev_action: 0.0, hist: Vec::new(), hist_len, hist_stride,
         })
     }
 
