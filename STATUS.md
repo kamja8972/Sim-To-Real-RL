@@ -84,7 +84,7 @@
 |---|---|---|
 | 1 | ~~멀티에셋 엔진~~ **완료** (E14 v1.3, 패리티 13/13) | 단일 자산 엔진을 N-자산으로 확장, 슬리브 간 공유 마진 |
 | 2 | ~~실거래 연동~~ **완료** (`live-sync`/`live-rollback`) | 브로커 API → 체결 로그 → 자동 재학습 → ONNX 재배포 파이프라인 |
-| 3 | 성능 최적화 | ONNX 배치 추론, equity curve 병렬화, 메모리맵 데이터 로딩 |
+| 3 | ~~성능 최적화~~ **완료** (동적 배치 export·bisect 매핑·mmap) | ONNX 배치 추론, equity curve 병렬화(Rust rayon으로 기 충족), 메모리맵 데이터 로딩 |
 | 4 | 계층형 RL | 레짐 상위 정책 + 하위 기술 선택, PPO upper-level training |
 | 5 | ~~온라인 적응~~ **완료** (`live-sync` 확장: window/drift/auto-rollback) | rolling window 재학습, concept drift 감지, 자동 롤백 |
 
@@ -130,6 +130,18 @@
 - CLI: `live-sync --window/--max-rejections/--drift-threshold`
 - 테스트: rolling window n_train=40 검증, drift 감지→자동 롤백(v2→v1),
   연속 거부 2회→자동 롤백 — **13 passed**
+
+### Phase 4c-3 (성능 최적화) 완료
+
+- **동적 배치 export**: `train_exec_model`이 exec_model.onnx를 `dynamic_axes`로
+  export → 배당 추론 1회 실행. shape-aware 폴백으로 기존 고정 (1,8) 모델도 로드
+  (배치/행 루프 MAE 완전 일치 검증)
+- **bisect 매핑**: fill-log → fill-bar 매핑을 정렬 ts 그리드 bisect로 교체
+  (O(fills×bars) 선형 스캔 제거): 4,000 fills × 1,560 bars **0.204s → 0.093s**,
+  로그·데이터가 커질수록 격차 확대 (100k × 78k: 선형 ~분 단위 → ~0.1s)
+- **mmap**: dataio parquet 로딩 `memory_map=True`
+- equity curve 병렬화는 Rust MC의 rayon 에피소드 병렬로 이미 충족
+- pytest 13 passed (동적 배치 모델 입력 ['batch', 8] 확인)
 
 ## 5. 핵심 설계 결정 기록
 

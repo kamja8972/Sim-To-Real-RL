@@ -11,6 +11,7 @@ currently deployed model on a holdout slice of the newest fills (MAE).
 """
 from __future__ import annotations
 
+import bisect
 import csv
 import json
 import math
@@ -77,14 +78,11 @@ def _log_to_xy(log_rows: list[dict], config_path: str) -> tuple[np.ndarray, np.n
     bars = dio.load_bars(data_dir, sim.instrument_id)
     inst = dio.load_instruments(data_dir)[0]
 
+    ts_arr = bars["ts"]
     X, Y = [], []
     for row in log_rows:
-        j = 0
-        for k, ts in enumerate(bars["ts"]):
-            if ts <= row["ts_fill"]:
-                j = k
-            else:
-                break
+        # 4c-3: bisect on the sorted ts grid (was O(n_bars) scan per fill)
+        j = max(0, bisect.bisect_right(ts_arr, row["ts_fill"]) - 1)
         base = bars["open"][j]
         slip = abs(row["px_filled"] - base)
         f = features_at_fill(bars, j, row["qty_filled"], inst, 1.0, float(sim.slippage_ticks))
@@ -99,13 +97,17 @@ def _mae(model_dir: str, X: np.ndarray, Y: np.ndarray) -> float:
     if not os.path.isfile(p):
         p = model_dir  # caller passed the onnx file path directly
     sess = ort.InferenceSession(p, providers=["CPUExecutionProvider"])
-    in_name = sess.get_inputs()[0].name
-    # the exported exec model has a fixed batch dim of 1 -> infer row by row
-    preds = []
-    for row in X.reshape(-1, 8):
-        x = np.array(row, dtype=np.float32).reshape(1, -1)
-        preds.append(float(sess.run(None, {in_name: x})[0].reshape(-1)[0]))
-    return float(np.mean(np.abs(np.array(preds) - Y)))
+    inp = sess.get_inputs()[0]
+    Xb = X.reshape(-1, 8).astype(np.float32)
+    # 4c-3: dynamic-batch models infer in ONE run; legacy fixed (1, 8) models
+    # fall back to the per-row loop.
+    if isinstance(inp.shape[0], int) and inp.shape[0] == 1:
+        preds = [float(sess.run(None, {inp.name: r.reshape(1, -1)})[0].reshape(-1)[0])
+                 for r in Xb]
+        pred = np.array(preds, dtype=np.float64)
+    else:
+        pred = sess.run(None, {inp.name: Xb})[0].reshape(-1).astype(np.float64)
+    return float(np.mean(np.abs(pred - Y)))
 
 
 def _write_fills_csv(path: str, fills: list[dict]) -> None:

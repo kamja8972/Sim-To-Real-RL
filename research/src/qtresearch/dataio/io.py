@@ -16,14 +16,14 @@ ORDER_CSV_FIELDS = ["order_id","ts_send","side","qty_requested","px_requested","
 
 
 def load_instruments(data_dir: str) -> list[dict]:
-    tbl = pq.read_table(os.path.join(data_dir, "instruments.parquet"))
+    tbl = pq.read_table(os.path.join(data_dir, "instruments.parquet"), memory_map=True)
     _check_schema(tbl, INSTRUMENT_SCHEMA, "instruments")
     return tbl.to_pylist()
 
 
 def load_bars(data_dir: str, instrument_id: int) -> dict[str, list]:
     """Returns column-major dict of int lists (engine-friendly)."""
-    tbl = pq.read_table(os.path.join(data_dir, f"bars_{instrument_id}.parquet"))
+    tbl = pq.read_table(os.path.join(data_dir, f"bars_{instrument_id}.parquet"), memory_map=True)
     _check_schema(tbl, BARS_SCHEMA, f"bars_{instrument_id}")
     cols = {f.name: tbl[f.name].to_pylist() for f in BARS_SCHEMA}
     _validate_invariants(cols)

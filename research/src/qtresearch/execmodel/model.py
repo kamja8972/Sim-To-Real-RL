@@ -152,8 +152,10 @@ def train_exec_model(X: np.ndarray, Y: np.ndarray, out_dir: str,
     os.makedirs(out_dir, exist_ok=True)
     dummy = torch.zeros(1, NF, dtype=torch.float32)
     onnx_path = os.path.join(out_dir, "exec_model.onnx")
+    # 4c-3: dynamic batch axis - one ORT run per batch instead of per-row loops
     torch.onnx.export(model, dummy, onnx_path, input_names=["obs"],
-                      output_names=["slip"], opset_version=15)
+                      output_names=["slip"], opset_version=15,
+                      dynamic_axes={"obs": {0: "batch"}, "slip": {0: "batch"}})
     import hashlib
     with open(onnx_path, "rb") as f:
         sha = hashlib.sha256(f.read()).hexdigest()

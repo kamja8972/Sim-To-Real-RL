@@ -6,6 +6,7 @@ retrain: train the execution model from REAL fills (features at fill bar,
 """
 from __future__ import annotations
 
+import bisect
 import csv
 import os
 
@@ -80,15 +81,11 @@ def train_from_fill_log(log_path: str, config_path: str, out_dir: str,
     inst = dio.load_instruments(data_dir)[0]
 
     log = pq.read_table(log_path).to_pylist()
+    ts_arr = bars["ts"]
     X, Y = [], []
     for row in log:
-        # fill bar = first bar with ts >= ts_fill... bars ts are starts; find last ts <= ts_fill
-        j = 0
-        for k, ts in enumerate(bars["ts"]):
-            if ts <= row["ts_fill"]:
-                j = k
-            else:
-                break
+        # 4c-3: bisect on the sorted ts grid (was O(n_bars) scan per fill)
+        j = max(0, bisect.bisect_right(ts_arr, row["ts_fill"]) - 1)
         base = bars["open"][j]
         slip = abs(row["px_filled"] - base)
         f = features_at_fill(bars, j, row["qty_filled"], inst, 1.0, float(sim.slippage_ticks))
