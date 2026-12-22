@@ -1,11 +1,17 @@
 # Sim-to-Real Quant Trading System (Python research x Rust verification)
-# Targets: parity | demo | bench | data | golden
+# Targets: demo | demo-full | parity | train | t3 | exec-model | mc | bench | data | golden
+#
+# `demo` runs the full pipeline via scripts/run_all.ps1 (single source of truth):
+#   data -> golden -> build+parity (T2) -> cargo tests -> pytest -> T3 -> Monte Carlo
+# `demo-full` adds PPO training (~40s) before T3 (equivalent to run_all.ps1 -Full).
+# Windows without make: scripts\demo.cmd [-Full]
 
 PY = python
 ENGINE = engine\target\release\qt-engine.exe
+RUN_ALL = powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_all.ps1
 
 data:
-	$(PY) -c "import sys; sys.path.insert(0, 'research/src'); from qtresearch.dataio.generate import write_dataset, DATASETS; [write_dataset('data/'+n, s, d) for n,(s,d) in DATASETS.items()]"
+	$(PY) -c "import sys; sys.path.insert(0, 'research/src'); from qtresearch.dataio.generate import write_dataset, DATASETS, GAP_DATASET; [write_dataset('data/'+n, s, d) for n,(s,d) in DATASETS.items()]; n,s,d = GAP_DATASET; write_dataset('data/'+n, s, d, price0=150_000, gap_mode=True)"
 
 golden:
 	$(PY) research\tools\make_golden.py
@@ -32,7 +38,10 @@ mc: $(ENGINE)
 bench: $(ENGINE)
 	cd engine && .\target\release\qt-engine.exe mc --config "..\configs\sim_l0_stress.toml" --seed 42 --episodes 100000 --out-dir ..\reports\mc_bench_stress
 
-demo: data golden parity train t3 exec-model mc
-	@echo === DEMO COMPLETE: all stages passed ===
+demo:
+	$(RUN_ALL)
 
-.PHONY: data golden parity train t3 exec-model mc bench demo
+demo-full:
+	$(RUN_ALL) -Full
+
+.PHONY: data golden parity train t3 exec-model mc bench demo demo-full

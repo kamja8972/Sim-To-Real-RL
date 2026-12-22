@@ -74,7 +74,7 @@
 | 순서 | 작업 | 예상 시간 |
 |---|---|---|
 | 1 | GitHub push + Actions **완료** (2026-12-19): kamja8972/Sim-To-Real-RL push, CI run #2/#3 **success** (Windows+Ubuntu). run #1 실패(T3 `qt-engine.exe` 하드코딩 → Linux file-not-found) 수정 커밋 `b48e8b4`. Ubuntu에서도 T2 패리티 12/12·cargo test·pytest·T3 전부 통과 | ✅ |
-| 2 | `make demo` 단일 커맨드 풀사이클 (-Full 플래그로 학습 포함) | 1h |
+| 2 | ~~`make demo` 단일 커맨드 풀사이클~~ **완료** (2026-12-19): Makefile `demo`/`demo-full`이 run_all.ps1 위임(단일 진실 공급원, data 타겟 GAP_DATASET 정합화), make 없는 Windows용 `scripts\demo.cmd` [-Full] 추가. 빠른 데모 12s / -Full 96s(PPO 학습 30s 포함, 재학습 모델로도 T3 diff=0) 전 단계 통과. -Full은 models/를 재학습하므로 실행 후 `git restore models/` 원복 확인 | ✅ |
 | 3 | ~~deny(missing_docs)를 engine-cli로 확장~~ **완료** (2026-12-19): crate doc 보강 + `#![deny(missing_docs)]`, 빌드 검증 | ✅ |
 | 4 | ~~부하 테스트~~ **완료** (2026-12-19): standard 20k eps → **12,891 eps/s** (286 trades/ep, 1.55s) / stress 5k eps → **498 eps/s** (3,108 trades/ep, 10.04s). Parquet·JSON·report 출력 정상, survival 100%, rayon 병렬 안정 | ✅ |
 
