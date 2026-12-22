@@ -28,20 +28,27 @@ class PaperBroker(BrokerAdapter):
     """
 
     def __init__(self, seed: int, start_ts: int, px0: int = 1_500_000,
-                 fill_gap_ns: int = 3_600_000_000_000 // 12):
+                 fill_gap_ns: int = 3_600_000_000_000 // 12,
+                 slip_scale: float = 1.0, px_path: list[int] | None = None):
         self.seed = seed
         self.start_ts = start_ts
         self.px0 = px0
         self.fill_gap_ns = fill_gap_ns
+        # Slip magnitude multiplier > 1 simulates a regime change (4c-5 drift).
+        self.slip_scale = float(slip_scale)
+        # Optional per-fill requested price (bar-anchored, from the pipeline):
+        # makes labels |px_filled - bar_open| track the slip instead of a walk.
+        self.px_path = list(px_path) if px_path else None
 
     def _fill_at(self, k: int) -> dict:
         r = random.Random(f"{self.seed}:{k}")
         side = "buy" if r.random() < 0.5 else "sell"
         qty = r.randint(1, 5)
-        # tiny deterministic random walk for px_requested
-        drift = r.randint(-40, 40)
-        px_requested = self.px0 + drift
-        slip = r.randint(0, 3) * (1 if side == "buy" else -1)
+        if self.px_path:
+            px_requested = self.px_path[min(k, len(self.px_path) - 1)]
+        else:
+            px_requested = self.px0 + r.randint(-40, 40)
+        slip = int(round(r.randint(0, 3) * self.slip_scale)) * (1 if side == "buy" else -1)
         px_filled = px_requested + slip
         notional = px_filled * qty
         fee = int((2.0 * notional) / 10000.0 + 0.5)
@@ -99,7 +106,9 @@ def build_broker(kind: str, **kwargs) -> BrokerAdapter:
     if kind == "paper":
         return PaperBroker(seed=kwargs["seed"], start_ts=kwargs["start_ts"],
                            px0=kwargs.get("px0", 1_500_000),
-                           fill_gap_ns=kwargs.get("fill_gap_ns", 300_000_000_000))
+                           fill_gap_ns=kwargs.get("fill_gap_ns", 300_000_000_000),
+                           slip_scale=kwargs.get("slip_scale", 1.0),
+                           px_path=kwargs.get("px_path"))
     if kind == "csv":
         return CsvBroker(kwargs["csv_path"])
     raise ValueError(f"unknown broker kind: {kind}")

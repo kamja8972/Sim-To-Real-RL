@@ -21,8 +21,12 @@ import numpy as np
 import pyarrow.parquet as pq
 
 
-def _config_anchor_ts(config_path: str) -> int:
-    """A bar ts inside the dataset range — anchor for stateless brokers (paper)."""
+def _config_probe(config_path: str, fill_gap_ns: int) -> tuple[int, list[int]]:
+    """Bar-anchored probe for stateless brokers (paper): (anchor_ts, px_path).
+
+    px_path[k] = open of the bar that fill k lands on (anchor + k*gap), so fill
+    labels |px_filled - bar_open| track the slip instead of a price walk.
+    """
     from qtresearch.dataio import io as dio
     from qtresearch.engine_ref.config import SimConfig
     from qtresearch.engine_ref.runner import find_repo_root
@@ -30,7 +34,17 @@ def _config_anchor_ts(config_path: str) -> int:
     sim = SimConfig.from_file(config_path)
     data_dir = sim.data_dir if os.path.isabs(sim.data_dir) else os.path.join(repo, sim.data_dir)
     bars = dio.load_bars(data_dir, sim.instrument_id)
-    return bars["ts"][min(30, len(bars["ts"]) - 1)]
+    ts = bars["ts"]
+    anchor_idx = min(30, len(ts) - 1)
+    if len(ts) >= 2:
+        bar_dur = min(ts[i] - ts[i - 1] for i in range(1, len(ts)))
+    else:
+        bar_dur = 60 * 10 ** 9
+    step = max(1, fill_gap_ns // bar_dur)
+    n = len(ts)
+    px_path = [bars["open"][min(anchor_idx + k * step, n - 1)]
+               for k in range((n - anchor_idx) // step + 1)]
+    return ts[anchor_idx], px_path
 
 
 def load_state(deploy_dir: str) -> dict:
@@ -123,17 +137,24 @@ def _deploy_files(src_dir: str, dst_dir: str) -> None:
 def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
                     broker_factory, min_fills: int = 32, epochs: int = 300,
                     tolerance: float = 0.05, holdout_frac: float = 0.2,
-                    batch_fills: int = 100) -> dict:
+                    batch_fills: int = 100, window: int = 0,
+                    max_rejections: int = 2, drift_threshold: float = 1.5,
+                    fill_gap_ns: int = 300_000_000_000) -> dict:
     """One live-sync cycle: fetch -> collect -> retrain -> gate -> promote.
 
     Returns a report dict with status: no_new_fills | not_enough_fills |
-    promoted | rejected.
+    promoted | rejected | auto_rolled_back.
+
+    4c-5: `window > 0` trains on the newest `window` fills only (rolling window);
+    drift = current model's holdout MAE vs its promotion-time baseline; the gate
+    auto-rolls back when drift is detected or `max_rejections` rejections stack up.
     """
     from qtresearch.execmodel.ingest import collect_fills
     from qtresearch.execmodel.model import train_exec_model
 
     state = load_state(deploy_dir)
-    broker = broker_factory(_config_anchor_ts(config_path))
+    anchor_ts, px_path = _config_probe(config_path, fill_gap_ns)
+    broker = broker_factory(anchor_ts, px_path)
     fills = broker.fetch_fills(int(state.get("last_sync_ts", 0)), batch_fills)
     if not fills:
         return {"status": "no_new_fills", "version": state["version"]}
@@ -152,7 +173,11 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
         return {"status": "not_enough_fills", "n_fills": len(log_rows),
                 "min_fills": min_fills, "version": state["version"]}
 
-    X, Y = _log_to_xy(log_rows, config_path)
+    # 4c-5: rolling training window (window > 0 trains only on the newest fills)
+    train_rows = log_rows
+    if window and len(log_rows) > window:
+        train_rows = log_rows[-window:]
+    X, Y = _log_to_xy(train_rows, config_path)
     holdout_n = max(8, int(len(Y) * holdout_frac))
     holdout_n = min(holdout_n, len(Y) - 8)
     X_tr, Y_tr = X[:-holdout_n], Y[:-holdout_n]
@@ -166,15 +191,36 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
 
     current = os.path.join(deploy_dir, "current")
     mae_current = None
+    drift_ratio = None
+    drift_detected = False
     if os.path.exists(os.path.join(current, "exec_model.onnx")):
         mae_current = _mae(current, X_ho, Y_ho)
+        baseline = state.get("baseline_mae")
+        if baseline:
+            drift_ratio = mae_current / float(baseline)
+            drift_detected = drift_ratio > drift_threshold
         gate = mae_current * (1.0 + tolerance)
         if mae_staged > gate:
+            rej = int(state.get("consecutive_rejections", 0)) + 1
+            state["consecutive_rejections"] = rej
             state["last_sync_ts"] = int(new_last_sync)
             save_state(deploy_dir, state)
+            info = {"mae_staged": mae_staged, "mae_current": mae_current,
+                    "drift_ratio": drift_ratio, "drift_detected": drift_detected,
+                    "consecutive_rejections": rej}
+            should_rollback = drift_detected or rej >= max_rejections
+            hist = list(state.get("history", []))
+            if should_rollback and len(hist) >= 2:
+                reason = "drift_detected" if drift_detected else "consecutive_rejections"
+                rb = rollback(deploy_dir)
+                st2 = load_state(deploy_dir)
+                st2["consecutive_rejections"] = 0
+                st2["last_sync_ts"] = int(new_last_sync)
+                save_state(deploy_dir, st2)
+                return {"status": "auto_rolled_back", "reason": reason,
+                        "rollback": rb, "version": st2["version"], **info}
             return {"status": "rejected", "version": state["version"],
-                    "mae_staged": mae_staged, "mae_current": mae_current,
-                    "gate": gate, "reason": "holdout MAE worse than tolerance"}
+                    "gate": gate, "reason": "holdout MAE worse than tolerance", **info}
 
     new_version = int(state.get("version", 0)) + 1
     ver_dir = os.path.join(deploy_dir, f"v{new_version}")
@@ -195,13 +241,15 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
 
     state["version"] = new_version
     state["last_sync_ts"] = int(new_last_sync)
+    state["baseline_mae"] = mae_staged
+    state["consecutive_rejections"] = 0
     hist = list(state.get("history", []))
     hist.append(f"v{new_version}")
     state["history"] = hist[-32:]
     save_state(deploy_dir, state)
     return {"status": "promoted", "version": new_version,
             "mae_staged": mae_staged, "mae_current": mae_current,
-            "n_fills_total": len(log_rows)}
+            "n_train": int(len(Y_tr)), "n_fills_total": len(log_rows)}
 
 
 def rollback(deploy_dir: str) -> dict:

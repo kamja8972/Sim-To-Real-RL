@@ -86,7 +86,7 @@
 | 2 | ~~실거래 연동~~ **완료** (`live-sync`/`live-rollback`) | 브로커 API → 체결 로그 → 자동 재학습 → ONNX 재배포 파이프라인 |
 | 3 | 성능 최적화 | ONNX 배치 추론, equity curve 병렬화, 메모리맵 데이터 로딩 |
 | 4 | 계층형 RL | 레짐 상위 정책 + 하위 기술 선택, PPO upper-level training |
-| 5 | 온라인 적응 | rolling window 재학습, concept drift 감지, 자동 롤백 |
+| 5 | ~~온라인 적응~~ **완료** (`live-sync` 확장: window/drift/auto-rollback) | rolling window 재학습, concept drift 감지, 자동 롤백 |
 
 ### Phase 4c-1 (멀티에셋 엔진) 진행 상태 — commit 42da724
 
@@ -117,6 +117,19 @@
   → **cargo build 경고 0개** (회귀 없음: parity 13/13 + cargo test 5 유지)
 - ✅ README.md 전면 갱신: CI 배지, 13케이스 패리티(멀티 E14 포함), 라이브 루프,
   현재 성능 수치, Phase 4a~4c-2 상태 테이블
+
+### Phase 4c-5 (온라인 적응) 완료
+
+- `sync_and_deploy` 확장: `window`(rolling 학습 윈도우 — 최근 N fill만 학습),
+  `max_rejections` + `drift_threshold`
+- **drift 감지**: 현재 모델의 홀드아웃 MAE ÷ 승격 시 baseline_mae 비율 > threshold
+- **자동 롤백**: drift 감지 또는 연속 게이트 거부 ≥ max_rejections → 이전 버전 즉시 복원
+  (카운터 리셋), 승격 시 baseline_mae 기록·거부 카운터 리셋
+- 근본 수정: PaperBroker에 bar-anchored `px_path` 전달 — 라벨 |px_filled−bar_open|이
+  slip을 추적 (기존: 브로커 워크 vs bars 불일치 노이즈가 drift 신호를 희석)
+- CLI: `live-sync --window/--max-rejections/--drift-threshold`
+- 테스트: rolling window n_train=40 검증, drift 감지→자동 롤백(v2→v1),
+  연속 거부 2회→자동 롤백 — **13 passed**
 
 ## 5. 핵심 설계 결정 기록
 

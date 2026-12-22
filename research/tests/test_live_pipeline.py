@@ -29,7 +29,7 @@ def test_paper_broker_deterministic_and_dedup():
 def test_sync_promote_and_rollback(tmp_path):
     deploy = str(tmp_path / "exec_live")
     log = str(tmp_path / "fills_log.parquet")
-    factory = lambda anchor: build_broker("paper", seed=7, start_ts=anchor)  # noqa: E731
+    factory = lambda anchor, pxs: build_broker("paper", seed=7, start_ts=anchor, px_path=pxs)  # noqa: E731
 
     r1 = sync_and_deploy(REPO, CFG, log, deploy, factory,
                          min_fills=32, epochs=20, batch_fills=40)
@@ -59,7 +59,7 @@ def test_validation_gate_rejects():
     with tempfile.TemporaryDirectory() as tmp:
         deploy = os.path.join(tmp, "exec_live")
         log = os.path.join(tmp, "fills_log.parquet")
-        factory = lambda anchor: build_broker("paper", seed=11, start_ts=anchor)  # noqa: E731
+        factory = lambda anchor, pxs: build_broker("paper", seed=11, start_ts=anchor, px_path=pxs)  # noqa: E731
 
         r1 = sync_and_deploy(REPO, CFG, log, deploy, factory,
                              min_fills=32, epochs=20, batch_fills=40)

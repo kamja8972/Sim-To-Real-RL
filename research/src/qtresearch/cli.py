@@ -83,6 +83,12 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--epochs", type=int, default=300)
     ls.add_argument("--tolerance", type=float, default=0.05)
     ls.add_argument("--batch-fills", type=int, default=100)
+    ls.add_argument("--window", type=int, default=0,
+                    help="4c-5: rolling training window in fills (0 = whole log)")
+    ls.add_argument("--max-rejections", type=int, default=2,
+                    help="4c-5: consecutive gate rejections before auto-rollback")
+    ls.add_argument("--drift-threshold", type=float, default=1.5,
+                    help="4c-5: current/baseline holdout MAE ratio that flags drift")
     rbk = sub.add_parser("live-rollback", help="4c-2: revert deployed exec model to the previous version")
     rbk.add_argument("--deploy-dir", default="models/exec_live")
 
@@ -147,15 +153,18 @@ def main(argv: list[str] | None = None) -> int:
         from qtresearch.live.broker import build_broker
         from qtresearch.live.pipeline import sync_and_deploy
 
-        def _factory(anchor_ts: int):
+        def _factory(anchor_ts: int, px_path: list[int]):
             if args.broker == "paper":
-                return build_broker("paper", seed=args.paper_seed, start_ts=anchor_ts)
+                return build_broker("paper", seed=args.paper_seed, start_ts=anchor_ts,
+                                    px_path=px_path)
             return build_broker("csv", csv_path=_abs(args.csv))
 
         report = sync_and_deploy(repo, _abs(args.config), _abs(args.log),
                                  _abs(args.deploy_dir), _factory,
                                  min_fills=args.min_fills, epochs=args.epochs,
-                                 tolerance=args.tolerance, batch_fills=args.batch_fills)
+                                 tolerance=args.tolerance, batch_fills=args.batch_fills,
+                                 window=args.window, max_rejections=args.max_rejections,
+                                 drift_threshold=args.drift_threshold)
         print("LIVE_SYNC", json.dumps(report, indent=2, sort_keys=True))
         return 0
 
