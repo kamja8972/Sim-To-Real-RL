@@ -144,3 +144,24 @@ def build_policy(sim, first_close: float, bars: dict | None = None,
         c = Composite(base, ro)
         return c, c
     raise ValueError(f"unknown policy type: {t}")
+
+
+class DummySineMulti:
+    """E14.3 vector policy: a_i = amplitude * sin(2*pi*t/period + i*pi/N).
+
+    Deterministic per-asset sine with a uniform phase split across N assets,
+    producing two-sided flow in every instrument simultaneously.
+    """
+
+    def __init__(self, params: dict, n_assets: int):
+        import math
+        self._math = math
+        self.period = float(params.get("period", 200))
+        self.amplitude = float(params.get("amplitude", 0.6))
+        self.n = int(n_assets)
+
+    def __call__(self, obs) -> list[float]:
+        t = float(obs["t"])
+        m = self._math
+        return [self.amplitude * m.sin(2 * m.pi * t / self.period + i * m.pi / self.n)
+                for i in range(self.n)]

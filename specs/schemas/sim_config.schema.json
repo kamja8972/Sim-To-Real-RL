@@ -40,6 +40,11 @@
         "instrument_id": {
           "type": "integer",
           "minimum": 0
+        },
+        "instruments": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "minItems": 1
         }
       },
       "additionalProperties": false
@@ -147,6 +152,7 @@
             "none",
             "dummy_sine",
             "dummy_chase",
+            "dummy_sine_multi",
             "onnx",
             "composite"
           ]

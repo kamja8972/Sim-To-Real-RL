@@ -80,3 +80,25 @@ def write_equity_csv(path: str, equity: list[tuple[int, int]]) -> None:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["ts", "equity_minor"])
         w.writerows(equity)
+
+
+TRADE_CSV_FIELDS_MULTI = ["instrument_id"] + TRADE_CSV_FIELDS
+ORDER_CSV_FIELDS_MULTI = ["instrument_id"] + ORDER_CSV_FIELDS
+
+
+def write_trades_csv_multi(path: str, trades: list[dict]) -> None:
+    """E14.4 multi-asset trades CSV (instrument_id first column)."""
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=TRADE_CSV_FIELDS_MULTI, lineterminator="\n")
+        w.writeheader()
+        for t in trades:
+            w.writerow({k: t[k] for k in TRADE_CSV_FIELDS_MULTI})
+
+
+def write_orders_csv_multi(path: str, orders: list[dict]) -> None:
+    """E14.4 multi-asset orders CSV (instrument_id first column)."""
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=ORDER_CSV_FIELDS_MULTI, lineterminator="\n")
+        w.writeheader()
+        for o in orders:
+            w.writerow({k: o[k] for k in ORDER_CSV_FIELDS_MULTI})

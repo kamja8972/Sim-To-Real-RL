@@ -204,4 +204,49 @@ E5 그대로. 단 participation_rate < 1이면 바당 체결량이 위 cap으로
 - 부분체결된 잔량 주문은 intended_q_star를 **잔량 목표로 갱신하지 않는다**(원 목표 유지).
 - 리스크 레이어의 cash clamp는 신규 주문 생성 시점에만 적용(잔량 재검사 없음 — v1.2 근사).
 
+## E14. 멀티에셋 엔진 (v1.3 — Phase 4c-1)
+
+N개 자산이 **하나의 계좌**(공유 현금·증거금)에서 거래되는 모드. 단일 자산 경로(§E1~E13)와 별도이며,
+**N=1 멀티 결과는 단일 모드와 정확히 일치해야 한다**(테스트로 강제).
+
+### E14.1 설정·데이터
+- `[episode] instruments = [1, 2, ...]` (신규, 선택): 존재하면 멀티 모드. 부재 시 기존 `instrument_id` 단일 모드.
+- 데이터: `data/<dir>/bars_<instrument_id>.parquet` 자산별 1개 + `instruments.parquet`(N행).
+- **시간 격자 불변식**: 전 자산의 `ts` 배열이 동일해야 한다(위반 시 오류). 바 수 n 동일.
+
+### E14.2 원장과 주문
+- 공유: `cash`(minor), 계좌 에쿼티, 일자 플래그(`flat_for_day`), 주문 id 카운터.
+- 자산별: `position_i`(lots), 대기 주문 최대 1건(§E3-5 replace 규칙을 자산별 적용, `intended_q_star` 자산별).
+- 주문 발화·체결은 **자산 인덱스 오름차순**으로 처리한다.
+
+### E14.3 이벤트 루프 (§E3의 멀티 확장, 순서 고정)
+1. 데이터 확정(전 자산).
+2. vol_switch 드로우(§E8, 랜덤라이제이션 시) — 매 바 1회, 체결 직전.
+3. 체결: 자산 인덱스 순으로 §E3-2·E5·E13 적용. 주문 1회성 드로우(latency·gap·z)는
+   **(바, 자산 인덱스, FIFO)** 순서로 소비한다. L2 실행모델은 v1.3 미지원(L0/L1만).
+4. 정책: 벡터 행동 `a_i ∈ [-1,1]^N` (예: `dummy_sine_multi`: `a_i = amplitude × sin(2π·t/period + i·π/N)`).
+5. 양자화·주문 생성: 자산 인덱스 순. `V*_i = a_i × v_max_minor`,
+   `q*_i = trunc_toward_zero(V*_i / vpl_i(close_i))` (vpl_i = vpl of asset i at close_i).
+6. 리스크(공유 증거금): 자산 인덱스 순으로 각 주문에 대해 —
+   - 계좌 에쿼티 `equity_t = cash + Σ_j q_j × vpl_j(close_j)` (체결 반영 전, q_j = 현재 포지션).
+     `equity_t <= 0`이면 거부(`"rejected_no_equity"`).
+   - **레버리지(계좌 총액)**: 이 바에서 앞서 처리된 자산 j<i는 리스크 조정 최종 목표 `q̄_j`,
+     미처리 자산 j>i는 현재 포지션 `q_j`를 사용해
+     `Σ_{j<i} |q̄_j × vpl_j| + |q_target_i × vpl_i| + Σ_{j>i} |q_j × vpl_j| ≤ max_leverage × equity_t`
+     를 만족하도록 `q_target_i`를 0 방향 절삭(trunc). N=1이면 §E6-1과 동일.
+   - 최대 포지션: 자산별 §E6-2와 동일.
+   - 현금 충분성: 매수 예약 = **전 자산** 대기 매수 주문 합(이 바 앞서 생성된 주문 포함, 자산 인덱스 순 누적).
+   - 거부(`risk_rejected`)·절삭(`risk_clamped`/`cash_clamped`) 카운터는 전 자산 합산.
+7. 메트릭·종료(계좌 기준): `equity = cash + Σ_i q_i × vpl_i`. 파산(cash<0), 최대낙폭, 데일리 손실,
+   `flat_for_day`는 **계좌 공통** 플래그 — 켜지면 전 자산 신규 주문 금지 + 포지션 보유 자산 청산 주문.
+   날짜 변경(UTC) 시 해제. §E7 메트릭의 n_trades/turnover/fees는 전 자산 합.
+
+### E14.4 출력
+- 멀티 모드 trades/orders CSV에 `instrument_id` 열을 **첫 열**로 추가:
+  - trades: `instrument_id,order_id,ts_send,ts_fill,side,qty_requested,qty_filled,px_requested,px_filled,fee,liquidity`
+  - orders: `instrument_id,order_id,ts_send,side,qty_requested,px_requested,status,reason`
+- summary/equity는 계좌 기준 단일 모드와 동일 스키마.
+- **단일 모드 출력은 v1.2와 바이트 동일**(기존 golden 유지).
+
+변경 이력: v1.3 (2026-12-19) E14 멀티에셋 엔진 추가.
 변경 이력: v1.2 (2026-12-19) E13 주문 유형 확장 추가.

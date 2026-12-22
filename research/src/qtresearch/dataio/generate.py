@@ -136,3 +136,29 @@ if __name__ == "__main__":
     name, seed, days = GAP_DATASET
     p = write_dataset(os.path.join(base, name), seed, days, price0=150_000, gap_mode=True)
     print("wrote", p)
+
+
+def write_multi_dataset(out_dir: str, n_days: int, instrument_specs: list[dict]) -> str:
+    """E14.1: N instruments in one directory (aligned ts grid).
+
+    instrument_specs: [{"instrument_id": int, "seed": int, "price0": int, "symbol": str}, ...]
+    Writes instruments.parquet (N rows) + bars_<id>.parquet per instrument.
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    inst = pa.table({
+        "instrument_id": pa.array([s["instrument_id"] for s in instrument_specs], pa.int32()),
+        "symbol": pa.array([s["symbol"] for s in instrument_specs], pa.string()),
+        "tick_size": pa.array([1] * len(instrument_specs), pa.int64()),
+        "lot_size": pa.array([1] * len(instrument_specs), pa.int64()),
+        "contract_size": pa.array([1] * len(instrument_specs), pa.int64()),
+        "fee_rate_bps": pa.array([2] * len(instrument_specs), pa.int32()),
+    }, schema=INSTRUMENT_SCHEMA)
+    pq.write_table(inst, os.path.join(out_dir, "instruments.parquet"), compression="snappy")
+    for s in instrument_specs:
+        bars = generate_bars(s["seed"], n_days, price0=s["price0"])
+        cols = {name: pa.array([b[name] for b in bars], pa.int64())
+                for f in BARS_SCHEMA for name in (f.name,)}
+        tbl = pa.table(cols, schema=BARS_SCHEMA)
+        pq.write_table(tbl, os.path.join(out_dir, f"bars_{s['instrument_id']}.parquet"),
+                       compression="snappy")
+    return out_dir

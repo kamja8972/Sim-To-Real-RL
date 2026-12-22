@@ -71,6 +71,7 @@ class SimConfig:
     switch_dd_bp: int
     policy_params: dict
     bars_per_year: int
+    instruments: list[int] = field(default_factory=list)
 
     @classmethod
     def from_file(cls, path: str) -> "SimConfig":
@@ -84,6 +85,7 @@ class SimConfig:
             data_dir=raw["data"]["dir"],
             initial_cash_minor=ep["initial_cash_minor"],
             instrument_id=ep.get("instrument_id", 1),
+            instruments=list(ep.get("instruments", [])),
             v_max_minor=rk["v_max_minor"],
             max_leverage=rk["max_leverage"],
             max_position_lots=rk["max_position_lots"],
