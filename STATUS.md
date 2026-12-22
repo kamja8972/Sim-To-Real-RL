@@ -88,6 +88,15 @@
 | 4 | 계층형 RL | 레짐 상위 정책 + 하위 기술 선택, PPO upper-level training |
 | 5 | 온라인 적응 | rolling window 재학습, concept drift 감지, 자동 롤백 |
 
+### Phase 4c-1 (멀티에셋 엔진) 진행 상태 — commit 42da724
+
+- ✅ Stage A: E14 스펙(v1.3) + 설정 스키마(`episode.instruments`, `dummy_sine_multi`) +
+  Python `MultiAssetRunner`(engine_multi.py, 451줄) + `write_multi_dataset` +
+  멀티 CSV 라이터 + runner 디스패치 + 테스트(N=1 단일 모드 바이트 동일, N=2 공유 계좌) — 7 passed
+- ⏳ Stage B(다음): Rust `engine_multi.rs` 미러(engine-core), types.rs `instruments` 필드,
+  golden.rs 멀티 케이스 디스패치, golden case13 생성(make_golden), 패리티 13/13
+- ⏳ Stage C: CI 데이터 단계에 data/multi2 생성 추가(ci.yml·run_all.ps1·Makefile data), push
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |
