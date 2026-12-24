@@ -99,6 +99,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="4c-5: consecutive gate rejections before auto-rollback")
     ls.add_argument("--drift-threshold", type=float, default=1.5,
                     help="4c-5: current/baseline holdout MAE ratio that flags drift")
+    ls.add_argument("--psi-threshold", type=float, default=0.25,
+                    help="B2: per-feature PSI above this flags a feature shift")
+    ls.add_argument("--psi-gate", action="store_true",
+                    help="B2: feature-level drift (PSI/CUSUM) triggers auto-rollback")
     rbk = sub.add_parser("live-rollback", help="4c-2: revert deployed exec model to the previous version")
     rbk.add_argument("--deploy-dir", default="models/exec_live")
     tu = sub.add_parser("train-upper", help="4c-4: PPO upper-level (skill router) training")
@@ -189,7 +193,9 @@ def main(argv: list[str] | None = None) -> int:
                                  min_fills=args.min_fills, epochs=args.epochs,
                                  tolerance=args.tolerance, batch_fills=args.batch_fills,
                                  window=args.window, max_rejections=args.max_rejections,
-                                 drift_threshold=args.drift_threshold)
+                                 drift_threshold=args.drift_threshold,
+                                 psi_threshold=args.psi_threshold,
+                                 psi_gate=args.psi_gate)
         print("LIVE_SYNC", json.dumps(report, indent=2, sort_keys=True))
         return 0
 

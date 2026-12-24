@@ -21,6 +21,8 @@ import shutil
 import numpy as np
 import pyarrow.parquet as pq
 
+from qtresearch.live.drift import feature_diagnostics, summarize
+
 
 def _config_probe(config_path: str, fill_gap_ns: int) -> tuple[int, list[int]]:
     """Bar-anchored probe for stateless brokers (paper): (anchor_ts, px_path).
@@ -141,6 +143,7 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
                     tolerance: float = 0.05, holdout_frac: float = 0.2,
                     batch_fills: int = 100, window: int = 0,
                     max_rejections: int = 2, drift_threshold: float = 1.5,
+                    psi_threshold: float = 0.25, psi_gate: bool = False,
                     fill_gap_ns: int = 300_000_000_000) -> dict:
     """One live-sync cycle: fetch -> collect -> retrain -> gate -> promote.
 
@@ -150,6 +153,9 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
     4c-5: `window > 0` trains on the newest `window` fills only (rolling window);
     drift = current model's holdout MAE vs its promotion-time baseline; the gate
     auto-rolls back when drift is detected or `max_rejections` rejections stack up.
+    B2: per-feature PSI/CUSUM diagnostics are always computed and written to
+    drift_report.json; with `psi_gate=True` a feature-level shift (PSI above
+    `psi_threshold` or a CUSUM breach) also triggers the auto-rollback.
     """
     from qtresearch.execmodel.ingest import collect_fills
     from qtresearch.execmodel.model import train_exec_model
@@ -185,6 +191,20 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
     X_tr, Y_tr = X[:-holdout_n], Y[:-holdout_n]
     X_ho, Y_ho = X[-holdout_n:], Y[-holdout_n:]
 
+    # B2: per-feature drift diagnostics (PSI + CUSUM): newest fills vs prior
+    # fills. Always computed and written to drift_report.json; affects the
+    # rollback decision only when `psi_gate` is enabled.
+    n_cur = min(len(fills), len(X))
+    diag_rows = feature_diagnostics(X[:-n_cur], X[-n_cur:]) if n_cur > 0 else []
+    psi_summ = summarize(diag_rows)
+    psi_shift = (psi_summ["psi_max"] > psi_threshold
+                 or bool(psi_summ["cusum_features"]))
+    with open(os.path.join(deploy_dir, "drift_report.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({"n_ref": max(0, len(X) - n_cur), "n_cur": int(n_cur),
+                   **psi_summ, "features": diag_rows}, f, indent=2,
+                  sort_keys=True)
+
     staging = os.path.join(deploy_dir, "staging")
     if os.path.exists(staging):
         shutil.rmtree(staging)
@@ -207,13 +227,24 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
             state["consecutive_rejections"] = rej
             state["last_sync_ts"] = int(new_last_sync)
             save_state(deploy_dir, state)
+            psi_gate_on = bool(psi_gate) and psi_shift
             info = {"mae_staged": mae_staged, "mae_current": mae_current,
                     "drift_ratio": drift_ratio, "drift_detected": drift_detected,
-                    "consecutive_rejections": rej}
-            should_rollback = drift_detected or rej >= max_rejections
+                    "consecutive_rejections": rej,
+                    "psi_max": psi_summ["psi_max"], "psi_shift": psi_shift,
+                    "psi_gate": bool(psi_gate),
+                    "drift_features": psi_summ["shifted_features"]
+                                      + psi_summ["cusum_features"]}
+            should_rollback = drift_detected or psi_gate_on or rej >= max_rejections
             hist = list(state.get("history", []))
             if should_rollback and len(hist) >= 2:
-                reason = "drift_detected" if drift_detected else "consecutive_rejections"
+                if drift_detected and psi_gate_on:
+                    reason = "mae+psi_drift"
+                elif psi_gate_on:
+                    reason = "psi_drift"
+                else:
+                    reason = ("drift_detected" if drift_detected
+                              else "consecutive_rejections")
                 rb = rollback(deploy_dir)
                 st2 = load_state(deploy_dir)
                 st2["consecutive_rejections"] = 0
@@ -251,7 +282,10 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
     save_state(deploy_dir, state)
     return {"status": "promoted", "version": new_version,
             "mae_staged": mae_staged, "mae_current": mae_current,
-            "n_train": int(len(Y_tr)), "n_fills_total": len(log_rows)}
+            "n_train": int(len(Y_tr)), "n_fills_total": len(log_rows),
+            "psi_max": psi_summ["psi_max"],
+            "drift_features": psi_summ["shifted_features"]
+                              + psi_summ["cusum_features"]}
 
 
 def rollback(deploy_dir: str) -> dict:

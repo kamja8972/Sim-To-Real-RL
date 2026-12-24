@@ -189,6 +189,18 @@
   build_broker 연결) — 네트워크 호출 없음, **22 passed**
 - 비고: 실제 테스트넷 엔드포인트 호출은 API 키 필요(사용자 제공) — 매핑·서명은 오프라인 검증됨
 
+### B2 (드리프트 감지 고도화 — PSI/CUSUM + 피처별 진단) 완료
+
+- `qtresearch/live/drift.py` (신규): PSI(레퍼런스 분위수 bin, ε 스무딩, 상수
+  레퍼런스는 2-bin 분할), 표준화 1-side CUSUM(k=0.5, h=5), 피처별 진단
+  `feature_diagnostics`(8피처 표준 이름 자동 부여) + `summarize`
+- `live/pipeline.py` 연동: 매 사이클 최신 fills vs 이전 fills 피처 진단 →
+  `drift_report.json` 기록 + 리포트에 psi_max/drift_features 첨부
+- 게이트 기여는 **옵트인**(`--psi-gate`): PSI > 임계(기본 0.25) 또는 CUSUM
+  위반 시 롤백 사유 "psi_drift"/"mae+psi_drift" (기존 MAE 게이트 불변)
+- 테스트 13개 신규 (PSI 정의 일치·이동·상수·부족표본, CUSUM 무/유 시프트,
+  피처 진단 플래그, 파이프라인 리포트/게이트 온·오프) — **35 passed**
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |
