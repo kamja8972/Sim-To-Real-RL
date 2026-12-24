@@ -259,6 +259,20 @@
 - 검증: **리팩터된 Python으로 15개 골든 전체 재생성 → expected 바이트 동일
   (diff 0)**, pytest 40 passed (N=1 동등성 포함), CLI parity 15/15 PASS
 
+### D1 (CI 성능 회귀 게이트 — mc eps/s 임계치) 완료
+
+- `engine-mc/tests/perf_gate.rs` (신규): 단일/멀티 mc 처리량 게이트 —
+  case1(단일, data/tiny)·case13(멀티, data/multi2) 설정으로 300 eps × 3배치,
+  **best-of-3 eps/s**가 임계치 미달 시 실패 (실측치 출력)
+  - 단일 기준: 로컬 release ~150k eps/s → 임계치 20,000 (약 1/8)
+  - 멀티 기준: 로컬 release ~12k eps/s → 임계치 2,000 (약 1/6)
+  - 여유 설계: CI 러너가 2~3x 느려도 플레이크 없음, 수 배급 대형 회귀 시 실패
+- CI 연결: 워크플로 수정 불필요 — 기존 `cargo test --release` 스텝에서 양쪽
+  OS 매트릭스에 자동 실행 (engine-io dev-dependency 추가로 config/bars 로드)
+- 게이트 작동 입증: 의도적으로 높은 임계치에서 2개 게이트 모두 실패 확인 후 캘리브레이션
+- 검증: cargo test --release **7 passed** (기존 5 + 게이트 2), pytest 40,
+  CLI parity 15/15 — 회귀 없음
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |
