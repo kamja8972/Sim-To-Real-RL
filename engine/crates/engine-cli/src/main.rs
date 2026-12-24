@@ -141,9 +141,12 @@ fn run_portfolio_entry(plan_path: &std::path::Path, out_dir: &std::path::Path) {
 
 fn resolve_data_dir(sim: &engine_core::types::SimConfig, config_path: &PathBuf) -> PathBuf {
     let p = std::path::Path::new(&sim.data_dir);
-    if p.is_absolute() { p.to_path_buf() } else {
-        // repo root = 2 levels above config dir (configs/../..)
-        config_path.ancestors().nth(2).unwrap().join(&sim.data_dir)
+    if p.is_absolute() { return p.to_path_buf(); }
+    // 4c-3/A2: repo root = nearest ancestor containing specs/ (mirrors Python
+    // find_repo_root) - supports both specs/parity/<case>/ and configs/ layouts.
+    match config_path.ancestors().find(|a| a.join("specs").is_dir()) {
+        Some(root) => root.join(&sim.data_dir),
+        None => config_path.ancestors().nth(2).unwrap().join(&sim.data_dir),
     }
 }
 
@@ -164,12 +167,50 @@ fn load_case_inputs(config: &PathBuf, randomization: &Option<PathBuf>)
     Ok((bars, inst, sim, rand))
 }
 
+/// E14: loads bars + instruments for every id in `sim.instruments`.
+fn load_multi_bars(config: &PathBuf, sim: &engine_core::types::SimConfig)
+    -> (Vec<engine_core::types::Bars>, Vec<engine_core::types::Instrument>)
+{
+    let data_dir = resolve_data_dir(sim, config);
+    let instruments = engine_io::load::load_instruments(&data_dir)
+        .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); });
+    let mut bars_list = Vec::new();
+    let mut insts = Vec::new();
+    for id in &sim.instruments {
+        bars_list.push(engine_io::load::load_bars(&data_dir, *id)
+            .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); }));
+        insts.push(instruments.iter().find(|i| i.instrument_id == *id).cloned()
+            .unwrap_or_else(|| { eprintln!("error: instrument {} not found", id); std::process::exit(1); }));
+    }
+    (bars_list, insts)
+}
+
 fn main() {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Simulate { config, randomization, seed, episode, out } => {
             let (bars, inst, sim, rand) = load_case_inputs(&config, &randomization)
                 .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); });
+            if !sim.instruments.is_empty() {
+                // E14 multi-asset simulate
+                std::fs::create_dir_all(&out).unwrap();
+                let (bars_list, insts) = load_multi_bars(&config, &sim);
+                let mut policy = engine_mc::make_multi_policy(&sim, insts.len());
+                let res = engine_core::engine_multi::run_episode_multi(
+                    &bars_list, &insts, &sim, &rand, policy.as_mut(), seed, episode);
+                engine_io::output::write_trades_csv_multi(&out.join("trades.csv"), &res.trades)
+                    .unwrap();
+                engine_io::output::write_orders_csv_multi(&out.join("orders.csv"), &res.orders)
+                    .unwrap();
+                std::fs::write(out.join("summary.json"),
+                    serde_json::to_string_pretty(&res.summary).unwrap()).unwrap();
+                engine_io::output::write_equity_csv_rows(&out.join("equity.csv"), &res.equity)
+                    .unwrap();
+                println!("multi episode {} done: pnl={} term={} assets={}",
+                    episode, res.summary.pnl_minor, res.summary.terminated_reason,
+                    sim.instruments.len());
+                return;
+            }
             let tick_mul = inst.tick_size * inst.lot_size * inst.contract_size;
             let bars_arc = std::sync::Arc::new(engine_core::types::Bars {
                 ts: bars.ts.clone(), open: bars.open.clone(), high: bars.high.clone(),
@@ -247,6 +288,32 @@ fn main() {
         Cmd::Mc { config, randomization, seed, episodes, out_dir } => {
             let (bars, inst, sim, rand) = load_case_inputs(&config, &randomization)
                 .unwrap_or_else(|e| { eprintln!("error: {}", e); std::process::exit(1); });
+            if !sim.instruments.is_empty() {
+                // E14 multi-asset MC with per-asset breakdown
+                let (bars_list, insts) = load_multi_bars(&config, &sim);
+                let t0 = std::time::Instant::now();
+                let outs = engine_mc::run_monte_carlo_multi(
+                    &bars_list, &insts, &sim, &rand, seed, episodes);
+                let elapsed = t0.elapsed();
+                let sums: Vec<engine_core::engine::Summary> =
+                    outs.iter().map(|o| o.summary.clone()).collect();
+                let base = engine_mc::aggregate(&sums);
+                let assets = engine_mc::aggregate_assets(&outs, &sim.instruments);
+                std::fs::create_dir_all(&out_dir).unwrap();
+                std::fs::write(out_dir.join("report.md"),
+                    engine_mc::report_markdown_multi(&base, &assets)).unwrap();
+                std::fs::write(out_dir.join("episodes.json"),
+                    serde_json::to_string_pretty(&outs).unwrap()).unwrap();
+                engine_mc::write_summaries_parquet(&out_dir.join("episodes.parquet"), &sums)
+                    .unwrap_or_else(|e| eprintln!("parquet write: {}", e));
+                std::fs::write(out_dir.join("assets.json"),
+                    serde_json::to_string_pretty(&assets).unwrap()).unwrap();
+                println!("{}", engine_mc::report_markdown_multi(&base, &assets));
+                println!("elapsed: {:.2}s ({} episodes, {:.0} eps/s)",
+                    elapsed.as_secs_f64(), episodes,
+                    episodes as f64 / elapsed.as_secs_f64());
+                return;
+            }
             let t0 = std::time::Instant::now();
             let model_repo = config.ancestors().nth(2).unwrap().to_path_buf();
             let summaries = engine_mc::run_monte_carlo(&bars, &inst, &sim, &rand, seed,

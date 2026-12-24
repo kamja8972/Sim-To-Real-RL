@@ -56,3 +56,60 @@ pub fn write_equity_csv(path: &std::path::Path, res: &EpisodeResult) -> Result<(
     }
     Ok(())
 }
+
+/// Writes multi-asset trades CSV (E14.4: instrument_id first column).
+///
+/// # Errors
+/// Returns a message on file I/O failure.
+pub fn write_trades_csv_multi(
+    path: &std::path::Path,
+    trades: &[engine_core::engine_multi::MultiTrade],
+) -> Result<(), String> {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
+    writeln!(f, "instrument_id,order_id,ts_send,ts_fill,side,qty_requested,qty_filled,px_requested,px_filled,fee,liquidity")
+        .map_err(|e| e.to_string())?;
+    for mt in trades {
+        writeln!(f, "{},{},{},{},{},{},{},{},{},{},{}",
+            mt.instrument_id, mt.trade.order_id, mt.trade.ts_send, mt.trade.ts_fill,
+            mt.trade.side, mt.trade.qty_requested, mt.trade.qty_filled,
+            mt.trade.px_requested, mt.trade.px_filled, mt.trade.fee, mt.trade.liquidity)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Writes multi-asset orders CSV (E14.4: instrument_id first column).
+///
+/// # Errors
+/// Returns a message on file I/O failure.
+pub fn write_orders_csv_multi(
+    path: &std::path::Path,
+    orders: &[engine_core::engine_multi::MultiOrder],
+) -> Result<(), String> {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
+    writeln!(f, "instrument_id,order_id,ts_send,side,qty_requested,px_requested,status,reason")
+        .map_err(|e| e.to_string())?;
+    for mo in orders {
+        writeln!(f, "{},{},{},{},{},{},{},{}",
+            mo.instrument_id, mo.order.order_id, mo.order.ts_send, mo.order.side,
+            mo.order.qty_requested, mo.order.px_requested, mo.order.status, mo.order.reason)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Writes account equity rows as CSV (ts, equity_minor).
+///
+/// # Errors
+/// Returns a message on file I/O failure.
+pub fn write_equity_csv_rows(
+    path: &std::path::Path,
+    equity: &[(i64, i64)],
+) -> Result<(), String> {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
+    writeln!(f, "ts,equity_minor").map_err(|e| e.to_string())?;
+    for (ts, eq) in equity {
+        writeln!(f, "{},{}", ts, eq).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}

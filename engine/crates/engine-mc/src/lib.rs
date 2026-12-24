@@ -284,3 +284,148 @@ pub fn read_summaries_parquet(path: &std::path::Path) -> Result<Vec<engine_core:
     }
     Ok(out)
 }
+
+// ---- E14: multi-asset Monte Carlo with per-asset breakdown ----
+
+/// Per-asset breakdown for one multi-asset episode (E14).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MultiAssetStats {
+    /// Instrument id.
+    pub instrument_id: i32,
+    /// Fill count for this asset.
+    pub trades: usize,
+    /// Sum of |qty_filled| (lots).
+    pub turnover_lots: i64,
+    /// Sum of fees (minor units).
+    pub fees_minor: i64,
+    /// Sell notional minus buy notional (realized cash flow, minor units).
+    pub net_flow: i64,
+}
+
+/// Per-episode multi MC output: account summary + per-asset breakdown.
+#[derive(Debug, serde::Serialize)]
+pub struct MultiEpisodeOut {
+    /// Account-level summary (E7 schema, sums across assets).
+    #[serde(flatten)]
+    pub summary: engine_core::engine::Summary,
+    /// Per-asset breakdown.
+    pub assets: Vec<MultiAssetStats>,
+}
+
+/// Builds the multi policy for one episode (E14 v1.3: none | dummy_sine_multi).
+///
+/// # Panics
+/// Panics on unsupported policy kinds.
+pub fn make_multi_policy(sim: &SimConfig, n_assets: usize)
+    -> Box<dyn engine_core::engine_multi::MultiPolicy> {
+    use engine_core::engine_multi::{DummySineMulti, NoPolicyMulti};
+    match sim.policy.kind.as_str() {
+        "none" => Box::new(NoPolicyMulti),
+        "dummy_sine_multi" => {
+            let (period, amplitude) = match &sim.policy.params {
+                Some(toml::Value::Table(t)) => (
+                    t.get("period").and_then(|v| v.as_integer()).unwrap_or(200),
+                    t.get("amplitude").and_then(|v| v.as_float()).unwrap_or(0.6)),
+                _ => (200, 0.6),
+            };
+            Box::new(DummySineMulti { period, amplitude, n: n_assets, t: 0 })
+        }
+        other => panic!("policy type {} not supported in multi MC (E14 v1.3)", other),
+    }
+}
+
+/// Runs the multi-asset Monte Carlo (E14): rayon parallel shared-account
+/// episodes, collecting per-asset breakdowns.
+pub fn run_monte_carlo_multi(
+    bars_list: &[Bars],
+    insts: &[Instrument],
+    sim: &SimConfig,
+    rand: &Option<engine_core::types::Randomization>,
+    base_seed: u64,
+    n_episodes: usize,
+) -> Vec<MultiEpisodeOut> {
+    use rayon::prelude::*;
+    (0..n_episodes as u64)
+        .into_par_iter()
+        .map(|ep| {
+            let mut policy = make_multi_policy(sim, insts.len());
+            let res = engine_core::engine_multi::run_episode_multi(
+                bars_list, insts, sim, rand, policy.as_mut(), base_seed, ep as i64);
+            let mut by_asset: std::collections::BTreeMap<i32, MultiAssetStats> =
+                std::collections::BTreeMap::new();
+            for mt in &res.trades {
+                let s = by_asset.entry(mt.instrument_id).or_insert(MultiAssetStats {
+                    instrument_id: mt.instrument_id, trades: 0, turnover_lots: 0,
+                    fees_minor: 0, net_flow: 0,
+                });
+                s.trades += 1;
+                s.turnover_lots += mt.trade.qty_filled;
+                s.fees_minor += mt.trade.fee;
+                let sgn: i64 = if mt.trade.side == "sell" { 1 } else { -1 };
+                s.net_flow += sgn * mt.trade.px_filled * mt.trade.qty_filled;
+            }
+            MultiEpisodeOut { summary: res.summary, assets: by_asset.into_values().collect() }
+        })
+        .collect()
+}
+
+/// Per-asset totals aggregated across episodes (ordered by `inst_ids`).
+#[derive(Debug, serde::Serialize)]
+pub struct MultiAssetAgg {
+    /// Instrument id.
+    pub instrument_id: i32,
+    /// Total fills across episodes.
+    pub trades_total: usize,
+    /// Mean fills per episode.
+    pub mean_trades: f64,
+    /// Total turnover (lots).
+    pub turnover_total: i64,
+    /// Total fees (minor units).
+    pub fees_total: i64,
+    /// Total net cash flow (sell minus buy notional, minor units).
+    pub net_flow_total: i64,
+}
+
+/// Aggregates per-asset breakdowns across episodes (ordered by `inst_ids`).
+pub fn aggregate_assets(eps: &[MultiEpisodeOut], inst_ids: &[i32]) -> Vec<MultiAssetAgg> {
+    let n = eps.len().max(1) as f64;
+    let mut out: Vec<MultiAssetAgg> = Vec::new();
+    for id in inst_ids {
+        let mut trades = 0usize;
+        let mut turnover = 0i64;
+        let mut fees = 0i64;
+        let mut net = 0i64;
+        for o in eps {
+            for a in &o.assets {
+                if a.instrument_id == *id {
+                    trades += a.trades;
+                    turnover += a.turnover_lots;
+                    fees += a.fees_minor;
+                    net += a.net_flow;
+                }
+            }
+        }
+        out.push(MultiAssetAgg {
+            instrument_id: *id,
+            trades_total: trades,
+            mean_trades: trades as f64 / n,
+            turnover_total: turnover,
+            fees_total: fees,
+            net_flow_total: net,
+        });
+    }
+    out
+}
+
+/// Renders the multi MC report: base account stats + per-asset breakdown table.
+pub fn report_markdown_multi(rep: &McReport, assets: &[MultiAssetAgg]) -> String {
+    let mut s = report_markdown(rep);
+    s.push_str("\n## Per-asset breakdown (E14)\n\n");
+    s.push_str("| instrument | trades (total) | trades/episode | turnover (lots) | fees (minor) | net flow (minor) |\n|---|---|---|---|---|---|\n");
+    for a in assets {
+        s.push_str(&format!("| {} | {} | {:.1} | {} | {} | {} |\n",
+            a.instrument_id, a.trades_total, a.mean_trades, a.turnover_total,
+            a.fees_total, a.net_flow_total));
+    }
+    s
+}

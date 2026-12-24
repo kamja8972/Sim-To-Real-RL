@@ -164,6 +164,19 @@
 - 스펙 E15의 "Python 전용" 제한 해제 — E1~E15 전 스펙이 크로스언어 검증됨
 - 회귀: cargo test 5 + pytest 16 유지
 
+### A2 (engine-cli 멀티에셋 simulate/mc) 완료
+
+- `engine-mc`: `make_multi_policy`(none | dummy_sine_multi) + `run_monte_carlo_multi`
+  (rayon 병렬 공유 계좌 에피소드) + 자산별 분해 집계(`MultiAssetStats`/
+  `aggregate_assets` — trades·turnover·fees·net flow)
+- `engine-io output`: 멀티 trades/orders CSV 라이터(instrument_id 선두) + equity rows
+- CLI: `simulate`/`mc`가 `episode.instruments` 설정 시 멀티 디스패치;
+  mc 리포트에 **자산별 breakdown 테이블** + assets.json 출력
+- `resolve_data_dir` 개선: configs/ 2레벨 경로 지원(specs/ 상위 탐색 —
+  기존 단일 simulate의 잠재 버그 수정)
+- 검증: simulate (65 trades, 양 자산 태깅, golden case13과 일치), mc 100 eps
+  (8,035 eps/s, 자산별 3,100/3,400 trades), parity 14/14 + pytest 16 회귀 없음
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |
