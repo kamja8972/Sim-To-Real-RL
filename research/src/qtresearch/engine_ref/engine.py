@@ -109,6 +109,126 @@ def _percentile(sorted_vals: list[int], q: float) -> float:
     return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (p - lo)
 
 
+def _vol_switch_draw(r) -> None:
+    """§E8: exactly one uniform per bar before any order draws (vol switch)."""
+    if r.vol_values is not None:
+        u = r._rng.next_f64()
+        if u < r.vol_switch_prob:
+            idx = r._rng.choice_index(len(r.vol_values))
+            r.vol_mult = r.vol_values[idx]
+
+
+def _fill_one_order(r, p: Order, i: int | None) -> bool:
+    """§E4 fill scan for one pending order at bar r.t — shared single/multi.
+
+    i=None → single mode (r.position, r.inst, r.op/vlm/bars); i int → multi
+    mode (r.positions[i], r.inst_list[i], r.op[i]/r.vlm[i]/bars_list[i]).
+    Consumes the §E8 per-order draws (latency, gap, noise) on first scan and
+    appends fill events to r.trades. Returns True if still open after this bar.
+    """
+    if i is None:
+        op_i, vlm_i = r.op, r.vlm
+        lo_i, hi_i = r.bars["low"], r.bars["high"]
+        inst = r.inst
+        tick_size, lot_size = r.tick_size, r.lot_size
+        contract, fee_rate_bps = r.contract, r.fee_rate_bps
+    else:
+        op_i, vlm_i = r.op[i], r.vlm[i]
+        lo_i, hi_i = r.bars_list[i]["low"], r.bars_list[i]["high"]
+        inst = r.inst_list[i]
+        tick_size = inst["tick_size"]; lot_size = inst["lot_size"]
+        contract = inst["contract_size"]; fee_rate_bps = inst["fee_rate_bps"]
+
+    if not p.draws_done:
+        rand = r.rand_raw
+        if rand is not None and "latency_ns" in rand:
+            d = rand["latency_ns"]
+            p.latency_ns = r._rng.uniform_int(int(d["low"]), int(d["high"]))
+        else:
+            p.latency_ns = r.sim.latency_ns
+        if r.order_type == "market":
+            gu = r._rng.next_f64()
+            if gu < r.gap_prob and r.gap_max_ticks > 0:
+                p.gap_ticks = r._rng.uniform_int(1, r.gap_max_ticks)
+            p.slip_noise_z = r._rng.next_gauss()
+        p.draws_done = True
+    ts_fill = p.ts_send + p.latency_ns
+    j = p.send_bar + 1
+    while j < r.n and r.ts[j] < ts_fill:
+        j += 1
+    if j >= r.n:
+        p.status = "cancelled"; p.reason = "beyond_data"
+        return False
+    # ---- fill scan from bar max(j, first unfilled bar) to current bar t ----
+    remaining = p.qty_requested - p.qty_filled
+    scan_start = max(j, getattr(p, "_last_scan_bar", j))
+    sgn = 1 if p.side == "buy" else -1
+    for k in range(scan_start, r.t + 1):
+        if r.order_type == "limit":
+            limit_px = (p.px_requested - r.limit_offset if p.side == "buy"
+                        else p.px_requested + r.limit_offset)
+            ok = (vlm_i is not None and
+                  ((p.side == "buy" and lo_i[k] <= limit_px) or
+                   (p.side == "sell" and hi_i[k] >= limit_px)))
+            if not ok:
+                continue
+            fill_px = limit_px
+        else:
+            base = op_i[k]
+            if r.sim.fill_model == "L0":
+                slip_raw = r.slip_ticks + p.gap_ticks + p.slip_noise_z * r.noise_std * r.vol_mult
+                slip_fill = max(0, round_half_away_pos(slip_raw))
+            elif r.sim.fill_model == "L1":
+                lo = max(0, p.send_bar - 19)
+                adv = sum(vlm_i[lo:p.send_bar + 1]) / (p.send_bar + 1 - lo)
+                imp = r.impact_lambda * (p.qty_requested / adv) if adv > 0 else 0.0
+                slip_raw = r.slip_ticks + p.gap_ticks + imp + p.slip_noise_z * r.noise_std * r.vol_mult
+                slip_fill = max(0, round_half_away_pos(slip_raw))
+            else:
+                if i is not None:
+                    raise NotImplementedError("E14: L2 exec model not supported in multi mode (v1.3)")
+                slip_fill = r._l2_slip(p)
+            fill_px = base + sgn * slip_fill
+        cap = int(math.floor(r.participation_rate * vlm_i[k] + 1e-9))
+        fill_qty = min(remaining, cap)
+        if fill_qty <= 0:
+            continue
+        p.qty_filled += fill_qty
+        p.px_filled = fill_px
+        p.ts_fill = r.ts[k] + r.bar_dur - 1 if r.order_type == "limit" else (p.ts_send + p.latency_ns)
+        unit_minor = fill_px * tick_size * lot_size * contract
+        notional = unit_minor * fill_qty
+        fee = round_half_away_pos(fee_rate_bps * r.fee_mult * notional / 10000.0)
+        p.fee += fee
+        r.cash -= sgn * notional
+        r.cash -= fee
+        if i is None:
+            r.position += sgn * fill_qty
+        else:
+            r.positions[i] += sgn * fill_qty
+        r.last_fee = fee
+        r.last_dq_exec = sgn * fill_qty
+        row = {
+            "order_id": p.order_id, "ts_send": p.ts_send,
+            "ts_fill": p.ts_fill,  # per-event value (assigned above); same formula as order ts_fill
+            "side": p.side, "qty_requested": fill_qty,
+            "qty_filled": fill_qty, "px_requested": p.px_requested,
+            "px_filled": fill_px, "fee": fee, "liquidity": "taker",
+        }
+        if i is not None:
+            row = {"instrument_id": inst["instrument_id"], **row}
+        r.trades.append(row)
+        remaining -= fill_qty
+        if remaining <= 0:
+            break
+    if p.qty_filled >= p.qty_requested:
+        p.status = "filled"
+        return False
+    p._last_scan_bar = r.t + 1
+    return True
+
+
+
 class EpisodeRunner:
     """Explicit state machine over engine_spec §E. One call to step() == one engine bar.
 
@@ -188,97 +308,16 @@ class EpisodeRunner:
 
     # ---- E3.2 fills at current bar (v1.2: queue, limit orders, partial fills) ----
     def _fills_phase(self) -> None:
-        if self.vol_values is not None:
-            u = self._rng.next_f64()
-            if u < self.vol_switch_prob:
-                idx = self._rng.choice_index(len(self.vol_values))
-                self.vol_mult = self.vol_values[idx]
-
+        _vol_switch_draw(self)
         still_open: list[int] = []
         for pid in list(self.pending_ids):
             p = self._order_by_id(pid)
             if p is None or p.status != "pending":
                 continue
-            if not p.draws_done:
-                rand = self.rand_raw
-                if rand is not None and "latency_ns" in rand:
-                    d = rand["latency_ns"]
-                    p.latency_ns = self._rng.uniform_int(int(d["low"]), int(d["high"]))
-                else:
-                    p.latency_ns = self.sim.latency_ns
-                if self.order_type == "market":
-                    gu = self._rng.next_f64()
-                    if gu < self.gap_prob and self.gap_max_ticks > 0:
-                        p.gap_ticks = self._rng.uniform_int(1, self.gap_max_ticks)
-                    p.slip_noise_z = self._rng.next_gauss()
-                p.draws_done = True
-            ts_fill = p.ts_send + p.latency_ns
-            j = p.send_bar + 1
-            while j < self.n and self.ts[j] < ts_fill:
-                j += 1
-            if j >= self.n:
-                p.status = "cancelled"; p.reason = "beyond_data"
-                continue
-            # ---- fill scan from bar max(j, first unfilled bar) to current bar t ----
-            remaining = p.qty_requested - p.qty_filled
-            scan_start = max(j, getattr(p, "_last_scan_bar", j))
-            sgn = 1 if p.side == "buy" else -1
-            for k in range(scan_start, self.t + 1):
-                if self.order_type == "limit":
-                    limit_px = (p.px_requested - self.limit_offset if p.side == "buy"
-                                else p.px_requested + self.limit_offset)
-                    ok = (self.vlm is not None and
-                          ((p.side == "buy" and self.bars["low"][k] <= limit_px) or
-                           (p.side == "sell" and self.bars["high"][k] >= limit_px)))
-                    if not ok:
-                        continue
-                    fill_px = limit_px
-                else:
-                    base = self.op[k]
-                    if self.sim.fill_model == "L0":
-                        slip_raw = self.slip_ticks + p.gap_ticks + p.slip_noise_z * self.noise_std * self.vol_mult
-                        slip_fill = max(0, round_half_away_pos(slip_raw))
-                    elif self.sim.fill_model == "L1":
-                        lo = max(0, p.send_bar - 19)
-                        adv = sum(self.vlm[lo:p.send_bar + 1]) / (p.send_bar + 1 - lo)
-                        imp = self.impact_lambda * (p.qty_requested / adv) if adv > 0 else 0.0
-                        slip_raw = self.slip_ticks + p.gap_ticks + imp + p.slip_noise_z * self.noise_std * self.vol_mult
-                        slip_fill = max(0, round_half_away_pos(slip_raw))
-                    else:
-                        slip_fill = self._l2_slip(p)
-                    fill_px = base + sgn * slip_fill
-                cap = int(math.floor(self.participation_rate * self.vlm[k] + 1e-9))
-                fill_qty = min(remaining, cap)
-                if fill_qty <= 0:
-                    continue
-                p.qty_filled += fill_qty
-                p.px_filled = fill_px
-                p.ts_fill = self.ts[k] + self.bar_dur - 1 if self.order_type == "limit" else (p.ts_send + p.latency_ns)
-                unit_minor = fill_px * self.tick_size * self.lot_size * self.contract
-                notional = unit_minor * fill_qty
-                fee = round_half_away_pos(self.fee_rate_bps * self.fee_mult * notional / 10000.0)
-                p.fee += fee
-                self.cash -= sgn * notional
-                self.cash -= fee
-                self.position += sgn * fill_qty
-                self.last_fee = fee
-                self.last_dq_exec = sgn * fill_qty
-                self.trades.append({
-                    "order_id": p.order_id, "ts_send": p.ts_send,
-                    "ts_fill": p.ts_fill,  # per-event value (assigned above); same formula as order ts_fill
-                    "side": p.side, "qty_requested": fill_qty,
-                    "qty_filled": fill_qty, "px_requested": p.px_requested,
-                    "px_filled": fill_px, "fee": fee, "liquidity": "taker",
-                })
-                remaining -= fill_qty
-                if remaining <= 0:
-                    break
-            if p.qty_filled >= p.qty_requested:
-                p.status = "filled"
-            else:
-                p._last_scan_bar = self.t + 1
+            if _fill_one_order(self, p, None):
                 still_open.append(pid)
         self.pending_ids = still_open
+
 
     # ---- E3.3 observation ----
     def _l2_slip(self, p) -> int:
@@ -535,3 +574,4 @@ def run_episode(bars: dict[str, list], inst: dict, sim, rand: dict | None,
             policy.set_mode("risk_off" if r.dd_now_bp > sim.switch_dd_bp else "base")
         r.end_bar(a)
     return r.result()
+

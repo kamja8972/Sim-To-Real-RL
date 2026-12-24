@@ -247,6 +247,18 @@
 - 검증: cargo test 5 passed (t2가 15 케이스 전부 실행), **CLI parity 15/15 PASS**,
   release 0 경고, pytest 40 passed
 
+### C2 (Python 체결 로직 통합 리팩터) 완료
+
+- engine.py/engine_multi.py의 체결 스캔 중복(~90줄 × 2) 제거 — **순수 코드 이동**:
+  - `engine.py`에 모듈 함수 추출: `_fill_one_order(r, p, i)` (§E4 주문당 체결
+    스캔 — i=None 단일 / i=자산 인덱스 멀티, 접근자 4곳만 분기: 바 배열·
+    position·instrument_id·L2 처리) + `_vol_switch_draw(r)` (§E8 바당 1 draw)
+  - engine.py 537→577줄, engine_multi.py 452→368줄 — Rust 레이아웃과 동일
+    (engine_multi가 engine의 공유 헬퍼를 import)
+- `_apply_action`은 통합 제외 — shared-margin 구조가 구조적으로 상이 (E14.3-6)
+- 검증: **리팩터된 Python으로 15개 골든 전체 재생성 → expected 바이트 동일
+  (diff 0)**, pytest 40 passed (N=1 동등성 포함), CLI parity 15/15 PASS
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |

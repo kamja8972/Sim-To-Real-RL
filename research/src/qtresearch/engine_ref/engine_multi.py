@@ -14,6 +14,7 @@ from qtresearch.rng import SplitMix64, derive_episode_seed
 from qtresearch.engine_ref.engine import (
     Order, EpisodeResult, DAY_NS, _scenario_draws,
     trunc_toward_zero, round_half_away_pos,
+    _fill_one_order, _vol_switch_draw,
 )
 
 
@@ -103,106 +104,20 @@ class MultiAssetRunner:
 
     # ---- E14.3-2/3 fills: vol_switch once per bar, then fills in asset order ----
     def _fills_phase(self) -> None:
-        if self.vol_values is not None:
-            u = self._rng.next_f64()
-            if u < self.vol_switch_prob:
-                idx = self._rng.choice_index(len(self.vol_values))
-                self.vol_mult = self.vol_values[idx]
+        _vol_switch_draw(self)
         for i in range(self.n_assets):
             self._fills_phase_asset(i)
 
     def _fills_phase_asset(self, i: int) -> None:
         still_open: list[int] = []
-        op_i, cl_i, vlm_i = self.op[i], self.cl[i], self.vlm[i]
-        lo_i = self.bars_list[i]["low"]
-        hi_i = self.bars_list[i]["high"]
-        inst = self.inst_list[i]
-        tick_size = inst["tick_size"]; lot_size = inst["lot_size"]
-        contract = inst["contract_size"]; fee_rate_bps = inst["fee_rate_bps"]
         for pid in list(self.pending_ids[i]):
             p = self._order_by_id(pid)
             if p is None or p.status != "pending":
                 continue
-            if not p.draws_done:
-                rand = self.rand_raw
-                if rand is not None and "latency_ns" in rand:
-                    d = rand["latency_ns"]
-                    p.latency_ns = self._rng.uniform_int(int(d["low"]), int(d["high"]))
-                else:
-                    p.latency_ns = self.sim.latency_ns
-                if self.order_type == "market":
-                    gu = self._rng.next_f64()
-                    if gu < self.gap_prob and self.gap_max_ticks > 0:
-                        p.gap_ticks = self._rng.uniform_int(1, self.gap_max_ticks)
-                    p.slip_noise_z = self._rng.next_gauss()
-                p.draws_done = True
-            ts_fill = p.ts_send + p.latency_ns
-            j = p.send_bar + 1
-            while j < self.n and self.ts[j] < ts_fill:
-                j += 1
-            if j >= self.n:
-                p.status = "cancelled"; p.reason = "beyond_data"
-                continue
-            remaining = p.qty_requested - p.qty_filled
-            scan_start = max(j, getattr(p, "_last_scan_bar", j))
-            sgn = 1 if p.side == "buy" else -1
-            for k in range(scan_start, self.t + 1):
-                if self.order_type == "limit":
-                    limit_px = (p.px_requested - self.limit_offset if p.side == "buy"
-                                else p.px_requested + self.limit_offset)
-                    ok = (vlm_i is not None and
-                          ((p.side == "buy" and lo_i[k] <= limit_px) or
-                           (p.side == "sell" and hi_i[k] >= limit_px)))
-                    if not ok:
-                        continue
-                    fill_px = limit_px
-                else:
-                    base = op_i[k]
-                    if self.sim.fill_model == "L0":
-                        slip_raw = self.slip_ticks + p.gap_ticks + p.slip_noise_z * self.noise_std * self.vol_mult
-                        slip_fill = max(0, round_half_away_pos(slip_raw))
-                    elif self.sim.fill_model == "L1":
-                        lo = max(0, p.send_bar - 19)
-                        adv = sum(vlm_i[lo:p.send_bar + 1]) / (p.send_bar + 1 - lo)
-                        imp = self.impact_lambda * (p.qty_requested / adv) if adv > 0 else 0.0
-                        slip_raw = self.slip_ticks + p.gap_ticks + imp + p.slip_noise_z * self.noise_std * self.vol_mult
-                        slip_fill = max(0, round_half_away_pos(slip_raw))
-                    else:
-                        raise NotImplementedError("E14: L2 exec model not supported in multi mode (v1.3)")
-                    fill_px = base + sgn * slip_fill
-                cap = int(math.floor(self.participation_rate * vlm_i[k] + 1e-9))
-                fill_qty = min(remaining, cap)
-                if fill_qty <= 0:
-                    continue
-                p.qty_filled += fill_qty
-                p.px_filled = fill_px
-                p.ts_fill = self.ts[k] + self.bar_dur - 1 if self.order_type == "limit" else (p.ts_send + p.latency_ns)
-                unit_minor = fill_px * tick_size * lot_size * contract
-                notional = unit_minor * fill_qty
-                fee = round_half_away_pos(fee_rate_bps * self.fee_mult * notional / 10000.0)
-                p.fee += fee
-                self.cash -= sgn * notional
-                self.cash -= fee
-                self.positions[i] += sgn * fill_qty
-                self.last_fee = fee
-                self.last_dq_exec = sgn * fill_qty
-                self.trades.append({
-                    "instrument_id": inst["instrument_id"],
-                    "order_id": p.order_id, "ts_send": p.ts_send,
-                    "ts_fill": p.ts_fill, "side": p.side,
-                    "qty_requested": fill_qty, "qty_filled": fill_qty,
-                    "px_requested": p.px_requested, "px_filled": fill_px,
-                    "fee": fee, "liquidity": "taker",
-                })
-                remaining -= fill_qty
-                if remaining <= 0:
-                    break
-            if p.qty_filled >= p.qty_requested:
-                p.status = "filled"
-            else:
-                p._last_scan_bar = self.t + 1
+            if _fill_one_order(self, p, i):
                 still_open.append(pid)
         self.pending_ids[i] = still_open
+
 
     # ---- E14.3-4/5/6: vector action -> per-asset orders with shared margin ----
     def _apply_action(self, a_vec: list[float]) -> None:
@@ -450,3 +365,4 @@ def run_episode_multi(bars_list: list[dict], inst_list: list[dict], sim, rand,
         a_vec = policy(obs) if policy is not None else [0.0] * n
         r.end_bar(a_vec)
     return r.result()
+
