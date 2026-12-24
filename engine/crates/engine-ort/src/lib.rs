@@ -7,6 +7,9 @@
 //! bit-for-bit on f64 (population std via 2-pass algorithm).
 #![deny(missing_docs)]
 
+/// Hierarchical policy (E15): regime router + deterministic skills.
+pub mod hrl;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 

@@ -121,6 +121,39 @@ type = "dummy_sine_multi"
 bars_per_year = 98_280
 """
 
+HRL_SIM_TOML = """schema_version = 1
+
+[data]
+dir = "data/tiny"
+
+[episode]
+initial_cash_minor = 10_000_000
+instrument_id = 1
+
+[risk]
+v_max_minor = 3_000_000
+max_leverage = 2.0
+max_position_lots = 0
+daily_loss_limit_minor = 200_000
+max_drawdown_bp = 3_000
+
+[execution]
+fill_model = "L0"
+latency_ns = 0
+slippage_ticks = 1.0
+slippage_noise_std = 0.0
+impact_lambda = 0.0
+gap_prob = 0.0
+gap_max_ticks = 0
+
+[policy]
+type = "hrl"
+path = "models/hrl_router"
+
+[metrics]
+bars_per_year = 98_280
+"""
+
 cases = [
     ("case1_l0_sine",
      sim_toml("data/tiny", 10_000_000, 5_000_000, 2.0, 0, 200_000, 3_000,
@@ -386,6 +419,7 @@ bars_per_year = 98_280
 ''',
      None, 21),
     ("case13_multi2_shared_account", MULTI_SIM_TOML, None, 42),
+    ("case14_hrl_router", HRL_SIM_TOML, None, 42),
 ]
 
 if __name__ == "__main__":

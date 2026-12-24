@@ -35,6 +35,14 @@ fn build_policy(sim: &SimConfig, first_close: i64, bars: std::sync::Arc<engine_c
                                                   sim.initial_cash_minor)
                 .expect("failed to load onnx policy"))
         }
+        "hrl" => {
+            let path = resolved_paths.as_ref()
+                .and_then(|m| m.get(&sim.policy.path).cloned())
+                .unwrap_or_else(|| std::path::PathBuf::from(&sim.policy.path));
+            Box::new(engine_ort::hrl::HrlPolicy::load(&path, bars.clone(),
+                                                      tick_mul, sim.initial_cash_minor)
+                .expect("failed to load hrl router"))
+        }
         "composite" => {
             let base_path = resolved_paths.as_ref()
                 .and_then(|m| m.get(&sim.policy.path).cloned())

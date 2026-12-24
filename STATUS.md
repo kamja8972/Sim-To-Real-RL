@@ -85,7 +85,7 @@
 | 1 | ~~멀티에셋 엔진~~ **완료** (E14 v1.3, 패리티 13/13) | 단일 자산 엔진을 N-자산으로 확장, 슬리브 간 공유 마진 |
 | 2 | ~~실거래 연동~~ **완료** (`live-sync`/`live-rollback`) | 브로커 API → 체결 로그 → 자동 재학습 → ONNX 재배포 파이프라인 |
 | 3 | ~~성능 최적화~~ **완료** (동적 배치 export·bisect 매핑·mmap) | ONNX 배치 추론, equity curve 병렬화(Rust rayon으로 기 충족), 메모리맵 데이터 로딩 |
-| 4 | ~~계층형 RL~~ **완료** (E15 v1.4, `train-upper` + policy type `hrl`) | 레짐 상위 정책 + 하위 기술 선택, PPO upper-level training |
+| 4 | ~~계층형 RL~~ **완료** (E15 v1.4, **패리티 14/14** — Rust 미러 포함) | 레짐 상위 정책 + 하위 기술 선택, PPO upper-level training |
 | 5 | ~~온라인 적응~~ **완료** (`live-sync` 확장: window/drift/auto-rollback) | rolling window 재학습, concept drift 감지, 자동 롤백 |
 
 ### Phase 4c-1 (멀티에셋 엔진) 진행 상태 — commit 42da724
@@ -152,7 +152,17 @@
   Discrete) + 라우터 export(동적 배치) + `HierarchicalPolicy`(engine_ref 평가 정책)
 - CLI: `train-upper` / policy type `hrl` (schema enum 추가)
 - 테스트: 스킬 결정론, env 스모크, 학습→export→hrl 에피소드 엔디-투-엔디 결정론 — **16 passed**
-- Rust 미러·골든 케이스는 후속 버전 (스펙에 명시)
+
+### A1 (E15 Rust 미러 + case14) 완료 — 패리티 14/14
+
+- `engine-ort/src/hrl.rs`: `HrlPolicy` — 라우터 ONNX(7 레짐 피처, 동적 배치) argmax로
+  20바마다 스킬 선택 + 결정론적 스킬 공식(sine/chase/flat), `engine_core::engine::Policy` 구현.
+  레짐 피처는 기존 `compute_features`(첫 6값) 재사용 + dd_norm
+- golden **case14_hrl_router** (8 trades): 커밋된 `models/hrl_router` 라우터를
+  양쪽이 로드 → **Rust HrlPolicy = Python HierarchicalPolicy 첫 실행에서 완전 일치**
+- `train-upper`로 라우터 학습·커밋 (models/hrl_router: router.onnx + .data + manifest)
+- 스펙 E15의 "Python 전용" 제한 해제 — E1~E15 전 스펙이 크로스언어 검증됨
+- 회귀: cargo test 5 + pytest 16 유지
 
 ## 5. 핵심 설계 결정 기록
 
