@@ -177,6 +177,18 @@
 - 검증: simulate (65 trades, 양 자산 태깅, golden case13과 일치), mc 100 eps
   (8,035 eps/s, 자산별 3,100/3,400 trades), parity 14/14 + pytest 16 회귀 없음
 
+### B1 (실거래 브로커 어댑터 — Binance Spot Testnet) 완료
+
+- `qtresearch/live/binance.py`: `BinanceTestnetAdapter(BrokerAdapter)` —
+  서명 GET /v3/myTrades (HMAC-SHA256), myTrades 행 → E11 fill 매핑
+  (ms→ns, side, **E2 half-away 반올림**, 수수료 quote/base 분기 → sim minor),
+  startTime strictly-after `since_ts` (중복 제거)
+- 키는 환경변수(QT_BINANCE_API_KEY/SECRET)로만 공급 — 하드코딩·로그 출력 없음
+- CLI: `live-sync --broker binance-testnet --symbol BTCUSDT --price-scale 100`
+- 오프라인 테스트 6개 (매핑 2분기, 서명 HMAC golden, since_ms, 키 필수,
+  build_broker 연결) — 네트워크 호출 없음, **22 passed**
+- 비고: 실제 테스트넷 엔드포인트 호출은 API 키 필요(사용자 제공) — 매핑·서명은 오프라인 검증됨
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |

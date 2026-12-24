@@ -111,4 +111,14 @@ def build_broker(kind: str, **kwargs) -> BrokerAdapter:
                            px_path=kwargs.get("px_path"))
     if kind == "csv":
         return CsvBroker(kwargs["csv_path"])
+    if kind == "binance-testnet":
+        from qtresearch.live.binance import BinanceTestnetAdapter
+        return BinanceTestnetAdapter(
+            symbol=kwargs["symbol"],
+            api_key=kwargs.get("api_key", ""),
+            api_secret=kwargs.get("api_secret", ""),
+            base_url=kwargs.get("base_url", "https://testnet.binance.vision/api"),
+            price_scale=kwargs.get("price_scale", 1.0),
+            qty_scale=kwargs.get("qty_scale", 1.0),
+            quote_asset=kwargs.get("quote_asset", "USDT"))
     raise ValueError(f"unknown broker kind: {kind}")

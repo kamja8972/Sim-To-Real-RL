@@ -73,9 +73,19 @@ def main(argv: list[str] | None = None) -> int:
     t3p.add_argument("--model-dir", default="models/ppo_v1")
     t3p.add_argument("--config", default="configs/sim_l0_tiny.toml")
     ls = sub.add_parser("live-sync", help="4c-2: broker fills -> collect -> retrain -> gate -> deploy")
-    ls.add_argument("--broker", default="paper", choices=["paper", "csv"])
+    ls.add_argument("--broker", default="paper",
+                    choices=["paper", "csv", "binance-testnet"])
     ls.add_argument("--csv", default=None, help="broker CSV export (for --broker csv)")
     ls.add_argument("--paper-seed", type=int, default=7)
+    ls.add_argument("--symbol", default="BTCUSDT", help="broker symbol (binance-testnet)")
+    ls.add_argument("--price-scale", type=float, default=1.0,
+                    help="broker quote price -> sim tick scale (binance)")
+    ls.add_argument("--qty-scale", type=float, default=1.0,
+                    help="broker base qty -> sim lot scale (binance)")
+    ls.add_argument("--quote-asset", default="USDT",
+                    help="quote asset for fee conversion (binance)")
+    ls.add_argument("--base-url", default=None,
+                    help="override Binance REST base URL")
     ls.add_argument("--config", default="configs/sim_l0_tiny.toml")
     ls.add_argument("--log", default="data/live/fills_log.parquet")
     ls.add_argument("--deploy-dir", default="models/exec_live")
@@ -163,6 +173,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.broker == "paper":
                 return build_broker("paper", seed=args.paper_seed, start_ts=anchor_ts,
                                     px_path=px_path)
+            if args.broker == "binance-testnet":
+                kw = dict(symbol=args.symbol,
+                          api_key=os.environ.get("QT_BINANCE_API_KEY", ""),
+                          api_secret=os.environ.get("QT_BINANCE_API_SECRET", ""),
+                          price_scale=args.price_scale, qty_scale=args.qty_scale,
+                          quote_asset=args.quote_asset)
+                if args.base_url:
+                    kw["base_url"] = args.base_url
+                return build_broker("binance-testnet", **kw)
             return build_broker("csv", csv_path=_abs(args.csv))
 
         report = sync_and_deploy(repo, _abs(args.config), _abs(args.log),
