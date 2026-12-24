@@ -274,6 +274,15 @@ fn run_parity_case_multi(case_dir: &Path, expected: &Path, repo_root: &Path,
             };
             Box::new(DummySineMulti { period, amplitude, n: insts.len(), t: 0 })
         }
+        "hrl-multi" => {
+            let p = std::path::Path::new(&sim.policy.path);
+            let path = if p.is_absolute() { p.to_path_buf() } else { repo_root.join(p) };
+            let tick_muls: Vec<i64> = insts.iter()
+                .map(|i| i.tick_size * i.lot_size * i.contract_size).collect();
+            Box::new(engine_ort::hrl_multi::MultiHrlPolicy::load(
+                &path, bars_list.clone(), tick_muls, sim.initial_cash_minor)
+                .expect("failed to load hrl-multi router"))
+        }
         other => return Err(format!(
             "policy type {} not supported in multi mode (E14 v1.3)", other)),
     };

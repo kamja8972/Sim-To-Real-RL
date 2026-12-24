@@ -49,6 +49,7 @@ pub struct Bar {
 }
 
 /// Column-major bars for fast engine access (built from `Vec<Bar>`).
+#[derive(Clone)]
 pub struct Bars {
     /// Bar start timestamps (UTC ns).
     pub ts: Vec<i64>,

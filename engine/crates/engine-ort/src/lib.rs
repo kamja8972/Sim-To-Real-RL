@@ -9,6 +9,8 @@
 
 /// Hierarchical policy (E15): regime router + deterministic skills.
 pub mod hrl;
+/// Multi-asset hierarchical policy (engine_spec E16, v1.5).
+pub mod hrl_multi;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};

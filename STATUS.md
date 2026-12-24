@@ -232,6 +232,21 @@
 - 검증: cargo check 0 경고, cargo test 5 passed (t2_all_golden 포함),
   release 빌드 0 경고, **CLI parity 14/14 전부 PASS**
 
+### E16 Rust 미러 + golden case15 (멀티 HRL 크로스언어 패리티) 완료
+
+- `engine-ort/src/hrl_multi.rs` (신규, 137줄): `MultiHrlPolicy` — E16.1 그대로
+  미러링: 자산별 레짐(per-asset compute_features 6값 + 계좌 공유 dd_norm)을
+  (N,7) 배치 1회 추론 → 행별 first-max argmax → 자산별 스킬(옵션 리셋) → a_vec.
+  커밋된 models/hrl_router 매니페스트(E15 형식 호환) 재사용
+- golden.rs multi 디스패치에 `hrl-multi` 추가 (repo root 경로 해석)
+- golden case15 (`specs/parity/case15_multi_hrl/`): data/multi2 2자산 + 공유
+  라우터(models/hrl_router) + policy.type=hrl-multi — expected는 Python 참조
+  (MultiAssetRunner + MultiHierarchicalPolicy, seed 42)가 생성, 82 trades/1560 bars
+- types.rs Bars에 `#[derive(Clone)]` 추가 (정책이 bars 사본 소유 — 무해한 개선)
+- make_golden.py에 MULTI_HRL_SIM_TOML + case15 엔트리 (재생성 가능)
+- 검증: cargo test 5 passed (t2가 15 케이스 전부 실행), **CLI parity 15/15 PASS**,
+  release 0 경고, pytest 40 passed
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |
