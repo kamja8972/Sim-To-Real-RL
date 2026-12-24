@@ -1,10 +1,16 @@
 //! Performance regression gate (D1): Monte Carlo throughput floors.
 //!
 //! CI runs `cargo test --release`, so these gates measure the optimized
-//! engine on both OS matrices. Floors sit well below the reference
-//! throughput measured on a dev machine so that hosted-runner noise never
-//! flakes, while gross regressions (several-fold slowdowns) still fail.
-//! Best-of-3 batches further dampens scheduling noise.
+//! engine on both OS matrices. mc throughput scales with rayon parallelism,
+//! so each floor scales with `available_parallelism()` on the current
+//! machine: floor = per-core reference x cores x MARGIN. The 0.25 margin
+//! absorbs hosted-runner per-core speed variance (observed ~0.4-0.7x of a
+//! dev machine) plus scheduling noise, while a gross slowdown (several-fold)
+//! still fails. Best-of-3 batches further dampens noise.
+//!
+//! Reference (dev machine, 12 cores, release, best-of-3 x300):
+//!   single-asset ~150.6k eps/s total (~12.55k per core)
+//!   multi-asset  ~11.7k eps/s total  (~0.98k per core)
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -12,17 +18,12 @@ use std::time::Instant;
 use engine_io::config::load_sim_config;
 use engine_io::load::{load_bars, load_instruments};
 
-/// Single-asset mc floor (eps/s), case1 (data/tiny).
-///
-/// Reference: ~150k eps/s (release, dev machine, best-of-3 x300). The floor
-/// sits ~8x below that so hosted runners (typically 2-3x slower) never
-/// flake, while a gross slowdown (several-fold) still fails.
-const FLOOR_SINGLE: f64 = 20_000.0;
-/// Multi-asset mc floor (eps/s), case13 (data/multi2).
-///
-/// Reference: ~12k eps/s (release, dev machine, best-of-3 x300). The floor
-/// sits ~6x below that for the same runner-noise margin.
-const FLOOR_MULTI: f64 = 2_000.0;
+/// Single-asset per-core reference (eps/s per rayon worker), case1 (data/tiny).
+const PER_CORE_SINGLE: f64 = 12_500.0;
+/// Multi-asset per-core reference (eps/s per rayon worker), case13 (data/multi2).
+const PER_CORE_MULTI: f64 = 980.0;
+/// Floor margin: per-core reference x cores x MARGIN (see module docs).
+const MARGIN: f64 = 0.25;
 const BATCHES: usize = 3;
 const EPISODES: usize = 300;
 
@@ -44,6 +45,16 @@ fn resolve(root: &PathBuf, p: &str) -> PathBuf {
     }
 }
 
+fn cores() -> f64 {
+    std::thread::available_parallelism()
+        .map(|n| n.get() as f64)
+        .unwrap_or(2.0)
+}
+
+fn floor_for(per_core: f64) -> f64 {
+    per_core * cores() * MARGIN
+}
+
 #[test]
 fn d1_single_asset_mc_throughput_floor() {
     let root = repo_root();
@@ -57,6 +68,7 @@ fn d1_single_asset_mc_throughput_floor() {
         .find(|i| i.instrument_id == sim.instrument_id)
         .expect("instrument");
     let rand = None;
+    let floor = floor_for(PER_CORE_SINGLE);
     let mut best = 0.0f64;
     for _ in 0..BATCHES {
         let t0 = Instant::now();
@@ -68,14 +80,16 @@ fn d1_single_asset_mc_throughput_floor() {
         best = best.max(EPISODES as f64 / dt);
     }
     println!(
-        "D1 single-asset mc: best {:.0} eps/s (3x{} eps, floor {:.0})",
-        best, EPISODES, FLOOR_SINGLE
+        "D1 single-asset mc: best {:.0} eps/s (cores={}, floor {:.0})",
+        best,
+        cores(),
+        floor
     );
     assert!(
-        best >= FLOOR_SINGLE,
+        best >= floor,
         "single-asset mc throughput {:.0} eps/s below floor {:.0} - performance regression?",
         best,
-        FLOOR_SINGLE
+        floor
     );
 }
 
@@ -99,6 +113,7 @@ fn d1_multi_asset_mc_throughput_floor() {
         );
     }
     let rand = None;
+    let floor = floor_for(PER_CORE_MULTI);
     let mut best = 0.0f64;
     for _ in 0..BATCHES {
         let t0 = Instant::now();
@@ -109,13 +124,15 @@ fn d1_multi_asset_mc_throughput_floor() {
         best = best.max(EPISODES as f64 / dt);
     }
     println!(
-        "D1 multi-asset mc: best {:.0} eps/s (3x{} eps, floor {:.0})",
-        best, EPISODES, FLOOR_MULTI
+        "D1 multi-asset mc: best {:.0} eps/s (cores={}, floor {:.0})",
+        best,
+        cores(),
+        floor
     );
     assert!(
-        best >= FLOOR_MULTI,
+        best >= floor,
         "multi-asset mc throughput {:.0} eps/s below floor {:.0} - performance regression?",
         best,
-        FLOOR_MULTI
+        floor
     );
 }

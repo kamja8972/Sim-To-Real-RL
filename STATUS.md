@@ -272,6 +272,12 @@
 - 게이트 작동 입증: 의도적으로 높은 임계치에서 2개 게이트 모두 실패 확인 후 캘리브레이션
 - 검증: cargo test --release **7 passed** (기존 5 + 게이트 2), pytest 40,
   CLI parity 15/15 — 회귀 없음
+- **CI 실패·수정 (afcbc49, run 51679144883)**: ubuntu cargo-tests 스텝 실패 —
+  mc 처리량이 rayon 워커 수(코어)에 비례하는데 고정 임계치(20k/2k)는 CI 러너
+  (2~4 vCPU, 로컬 12코어)를 커버하지 못함 → **코어 스케일링 임계치로 재설계**:
+  floor = per-core 기준(단일 12.5k / 멀티 980 eps·core, 12코어 실측) ×
+  available_parallelism() × 0.25 마진 (러너 per-core 속도 편차 0.4~0.7x 흡수,
+  대형 회귀는 여전히 실패). 게이트 출력에 cores·측정치·floor 표기
 
 ## 5. 핵심 설계 결정 기록
 
