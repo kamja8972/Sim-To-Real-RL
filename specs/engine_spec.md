@@ -278,6 +278,38 @@ N개 자산이 **하나의 계좌**(공유 현금·증거금)에서 거래되는
 - `manifest.json`: `{skills: [이름...], decision_interval, feature_list, router: {file, sha256}}`
 - 평가: policy.type = "hrl", policy.path = 라우터 디렉터리.
 
+## E16. 멀티에셋 계층형 정책 (v1.5, Python 전용)
+
+E14 멀티에셋 엔진 위에서 E15 스킬 라우터를 결합. **하나의 공유 라우터**를 N 자산이
+사용하며, 자산별 레짐 피처로 독립 라우팅한다. **v1.5는 Python 레퍼런스 전용** —
+Rust 미러·골든 케이스는 후속 버전.
+
+### E16.1 공유 라우터 (배포)
+- 라우터 1개: 레짐 피처(7) → logits(K) — 모든 자산이 동일 가중치를 공유한다.
+- 결정 간격 `decision_interval` 바마다(기본 20, t % interval == 0):
+  각 자산 i의 레짐 벡터를 (N, 7) 배치로 1회 추론 → **행별 argmax**로 자산별 스킬 선택.
+- 자산 i의 레짐 벡터 = E15.2 공식에 자산 i 데이터 적용:
+  `compute_features(bars_i, t, positions[i], vpl_i, equity(계좌), initial_cash, prev_a[i])`
+  + `dd_norm = 계좌 dd_now_bp / 1000` (드로다운은 계좌 수준 공유).
+- 스킬 선택 시점마다 자산별로 선택된 스킬의 **새 인스턴스**(옵션 리셋, E15.1 동일).
+- 행동은 `a_vec`(자산 인덱스 순)로 MultiAssetRunner에 전달(E14.3 순서).
+
+### E16.2 상위 정책 학습 (UpperLevelEnvMulti)
+- 관측 = 자산별 레짐 벡터의 **평균** (7차원 — E15와 동일 형태).
+- 행동 = Discrete(K): 선택된 스킬을 **모든 자산**에 `decision_interval` 바 적용
+  (라우터는 "레짐→스킬" 품질을 계좌 수준 보상으로 학습; 배포 시 자산별 독립 라우팅).
+- 보상 = 구간 Δequity(bp)/100 − 0.01×|Σ_i dq_i| (계좌 수준), 종료 = 계좌
+  파산/최대낙폭(terminated) 또는 데이터 끝(truncated).
+
+### E16.3 배포 포맷 (models/<hrl_multi_dir>/)
+- E15.4와 동일 스키마 + `"type": "hrl-multi"`.
+- 평가: policy.type = "hrl-multi", policy.path = 라우터 디렉터리 (다중 instruments 설정 필요).
+
+### E16.4 N=1 동등성 (계약)
+- 같은 라우터로 단일 hrl(E15)과 hrl-multi(N=1, E16)을 구동하면
+  trades/orders/equity가 동일하다 (자산별 레짐 = 단일 레짐이고 라우터 입력이 같으므로).
+
+변경 이력: v1.5 (2026-12-19) E16 멀티에셋 계층형 정책 추가.
 변경 이력: v1.4 (2026-12-19) E15 계층형 정책(스킬 라우터, Python 전용) 추가.
 변경 이력: v1.3 (2026-12-19) E14 멀티에셋 엔진 추가.
 변경 이력: v1.2 (2026-12-19) E13 주문 유형 확장 추가.

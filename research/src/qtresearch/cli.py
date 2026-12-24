@@ -111,6 +111,13 @@ def main(argv: list[str] | None = None) -> int:
     tu.add_argument("--interval", type=int, default=20)
     tu.add_argument("--out", default="models/hrl_v1")
     tu.add_argument("--seed", type=int, default=42)
+    tum = sub.add_parser("train-upper-multi",
+                         help="B3/E16: PPO upper-level training for multi-asset HRL")
+    tum.add_argument("--config", default="configs/sim_multi2.toml")
+    tum.add_argument("--steps", type=int, default=4096)
+    tum.add_argument("--interval", type=int, default=20)
+    tum.add_argument("--out", default="models/hrl_multi_v1")
+    tum.add_argument("--seed", type=int, default=42)
 
     args = p.parse_args(argv)
     repo = _default_repo(args.repo)
@@ -209,6 +216,13 @@ def main(argv: list[str] | None = None) -> int:
         from qtresearch.policies.hrl import train_upper
         stats = train_upper(_abs(args.config), args.steps, _abs(args.out),
                             seed=args.seed, decision_interval=args.interval)
+        print("UPPER_STATS", json.dumps(stats, indent=2, sort_keys=True))
+        return 0
+
+    if args.cmd == "train-upper-multi":
+        from qtresearch.policies.hrl_multi import train_upper_multi
+        stats = train_upper_multi(_abs(args.config), args.steps, _abs(args.out),
+                                  seed=args.seed, decision_interval=args.interval)
         print("UPPER_STATS", json.dumps(stats, indent=2, sort_keys=True))
         return 0
 

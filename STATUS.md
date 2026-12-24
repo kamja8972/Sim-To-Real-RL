@@ -201,6 +201,23 @@
 - 테스트 13개 신규 (PSI 정의 일치·이동·상수·부족표본, CUSUM 무/유 시프트,
   피처 진단 플래그, 파이프라인 리포트/게이트 온·오프) — **35 passed**
 
+### B3 (멀티에셋 HRL — E14+E15 결합, E16 v1.5) 완료
+
+- 스펙 E16 (engine_spec.md v1.5): **공유 라우터 1개**(레짐 7→K logits)를 N 자산이
+  사용, 자산별 레짐 → (N,7) 배치 추론 → 행별 argmax → 자산별 스킬(옵션 리셋),
+  계좌 dd 공유. 학습은 UpperLevelEnvMulti(관측=자산별 레짐 평균, 행동=Discrete(K)
+  → 모든 자산 적용, 보상=계좌 Δequity−턴오버 패널티)
+- `policies/hrl_multi.py` (신규, 214줄): regime_vector_multi,
+  MultiHierarchicalPolicy, UpperLevelEnvMulti, train_upper_multi
+  (manifest에 type: hrl-multi)
+- 연결: runner.py multi 분기에 policy.type="hrl-multi", CLI train-upper-multi,
+  sim_config 스키마 policy.type enum에 hrl-multi 추가
+- **E16.4 N=1 동등성 검증**: 같은 커밋된 라우터(models/hrl_router)로 단일 E15 vs
+  hrl-multi(N=1) → summary/trades/orders 동일
+- 테스트 5개 신규 (레짐 벡터/자산별 라우팅 스텁/N=1 동등성/상위 env 스모크/
+  엔드투엔드 학습+배포) — **40 passed**
+- 비고: v1.5 Python 전용 — Rust 미러·골든 케이스는 후속 (패리티 14/14 유지)
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |

@@ -44,6 +44,10 @@ def run_from_config(config_path, rand_path, base_seed, episode_id,
             policy = None
         elif sim.policy_type == "dummy_sine_multi":
             policy = DummySineMulti(sim.policy_params, len(inst_list))
+        elif sim.policy_type == "hrl-multi":
+            from qtresearch.policies.hrl_multi import MultiHierarchicalPolicy
+            policy = MultiHierarchicalPolicy(sim.policy_path, bars_list,
+                                             inst_list, sim)
         else:
             raise ValueError(f"policy {sim.policy_type!r} not supported in multi mode (E14 v1.3)")
         return run_episode_multi(bars_list, inst_list, sim, rand, policy, base_seed, episode_id)

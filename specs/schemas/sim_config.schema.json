@@ -154,6 +154,7 @@
             "dummy_chase",
             "dummy_sine_multi",
             "hrl",
+            "hrl-multi",
             "onnx",
             "composite"
           ]
