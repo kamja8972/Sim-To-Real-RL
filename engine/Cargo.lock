@@ -581,7 +581,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "engine-cli"
-version = "0.1.0"
+version = "1.5.0"
 dependencies = [
  "clap",
  "engine-core",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "engine-core"
-version = "0.1.0"
+version = "1.5.0"
 dependencies = [
  "serde",
  "toml",
@@ -603,7 +603,7 @@ dependencies = [
 
 [[package]]
 name = "engine-io"
-version = "0.1.0"
+version = "1.5.0"
 dependencies = [
  "arrow",
  "engine-core",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "engine-mc"
-version = "0.1.0"
+version = "1.5.0"
 dependencies = [
  "arrow",
  "engine-core",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "engine-ort"
-version = "0.1.0"
+version = "1.5.0"
 dependencies = [
  "engine-core",
  "ort",
