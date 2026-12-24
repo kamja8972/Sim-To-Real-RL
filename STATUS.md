@@ -218,6 +218,20 @@
   엔드투엔드 학습+배포) — **40 passed**
 - 비고: v1.5 Python 전용 — Rust 미러·골든 케이스는 후속 (패리티 14/14 유지)
 
+### C1 (engine.rs 분할 리팩터) 완료
+
+- `engine-core/src/engine.rs` 824줄 → **509줄** + 모듈 5개 추출 (공개 경로 보존):
+  - `engine/math.rs` (39): DAY_NS, trunc_toward_zero, round_half_away_pos,
+    value_per_lot, percentile (pub(crate) 승격 — run_episode가 사용)
+  - `engine/records.rs` (118): Order, Trade, Summary, EpisodeResult (순수 구조체)
+  - `engine/obs.rs` (68): features_at_fill, Obs
+  - `engine/policy.rs` (48): Policy 트레이트 + NoPolicy/DummySine/DummyChase
+  - `engine/scenario.rs` (71): Scenario, scenario_draws (pub(crate))
+- engine.rs는 run_episode 오케스트레이터 + `pub use` 재-export — 모든 외부 경로
+  (`engine_core::engine::*`, engine_multi의 `crate::engine::*`) 불변 → 의존 크레이트 무수정
+- 검증: cargo check 0 경고, cargo test 5 passed (t2_all_golden 포함),
+  release 빌드 0 경고, **CLI parity 14/14 전부 PASS**
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |
