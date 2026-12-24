@@ -279,6 +279,16 @@
   available_parallelism() × 0.25 마진 (러너 per-core 속도 편차 0.4~0.7x 흡수,
   대형 회귀는 여전히 실패). 게이트 출력에 cores·측정치·floor 표기
 
+### D2 (docs/ 구축) 완료
+
+- `docs/architecture.md` (신규): 듀얼 엔진 패리티 구조, Rust 크레이트 그래프,
+  §E3 이벤트 루프(순서 고정), E15/E16 HRL, 라이브 파이프라인 — mermaid 5종 +
+  크레이트 책임 표 + 디렉터리 가이드 + 검증 명령 요약
+- `docs/spec_map.md` (신규): engine_spec E1~E16·data_spec D1~D5·portfolio 스펙을
+  Python/Rust 코드와 검증에 매핑한 표 + 골든 케이스 15종 인벤토리 +
+  Rust(7)/Python(40) 테스트 인벤토리
+- README: docs 링크 삽입 + 디렉터리 트리 갱신 (E1~E16, docs/)
+
 ## 5. 핵심 설계 결정 기록
 
 | 결정 | 이유 |

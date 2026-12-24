@@ -16,7 +16,7 @@
 ## 아키텍처
 
 ```
-specs/            공유 명세 (원진실): engine_spec.md(E1~E14), data_spec.md, schemas/, parity/
+specs/            공유 명세 (원진실): engine_spec.md(E1~E16), data_spec.md, schemas/, parity/
 research/         Python 완제품: 데이터 준비, PPO 학습, ONNX export, 실행모델, 라이브 파이프라인
 engine/           Rust 완제품: 결정론 엔진(단일/멀티), rayon 몬테카를로, ONNX 추론, parity/mc CLI
 configs/          TOML 설정 (sim_config, randomization)
@@ -24,10 +24,13 @@ data/             샘플 데이터셋: tiny / standard / stress / gap / multi2 (
 models/           정책 번들(policy.onnx+manifest), 실행 모델, 버전별 라이브 배포(models/exec_live/)
 reports/          몬테카를로 리포트
 scripts/          run_all.ps1 (풀사이클), demo.cmd (make 불필요 진입점)
+docs/             아키텍처 다이어그램(mermaid) + 스펙↔코드 매핑
 ```
 
 두 완제품의 유일한 접점: (a) 공통 파일 규격, (b) `specs/engine_spec.md`, (c) 골든 패리티 테스트.
 서로를 import/link하지 않는다.
+상세 문서: [docs/architecture.md](docs/architecture.md) (아키텍처 다이어그램) ·
+[docs/spec_map.md](docs/spec_map.md) (스펙↔코드 매핑).
 
 ## 논문 → 시스템 매핑
 
