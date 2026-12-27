@@ -110,8 +110,27 @@ def _replay_scenario(rng_seed: int, episode_id: int, rand: dict) -> tuple[float,
     return float(sc.get("vol_mult", 1.0)), float(sc.get("slip_ticks", 1.0))
 
 
+def blend_synthetic(live_X, live_Y, syn_X, syn_Y,
+                    synthetic_weight: float = 0.25):
+    r"""Mixes a synthetic pretraining set into the live training window.
+
+    Live rows keep weight 1.0; synthetic rows get `synthetic_weight` (relative).
+    Returns (X, Y, w). Blend into the TRAIN split only - the holdout/gate must
+    stay live-only so the promotion gate stays comparable across versions.
+    """
+    syn_X = np.asarray(syn_X, dtype=np.float32)
+    syn_Y = np.asarray(syn_Y, dtype=np.float32)
+    X = np.vstack([np.asarray(live_X, dtype=np.float32), syn_X])
+    Y = np.concatenate([np.asarray(live_Y, dtype=np.float32), syn_Y])
+    w = np.concatenate([np.ones(len(np.asarray(live_Y))),
+                        np.full(len(syn_Y), float(synthetic_weight))])
+    return X, Y, w
+
+
 def train_exec_model(X: np.ndarray, Y: np.ndarray, out_dir: str,
-                     epochs: int = 300, lr: float = 1e-3) -> dict:
+                     epochs: int = 300, lr: float = 1e-3,
+                     w: np.ndarray | None = None,
+                     meta: dict | None = None) -> dict:
     import torch
     import torch.nn as nn
 
@@ -124,6 +143,12 @@ def train_exec_model(X: np.ndarray, Y: np.ndarray, out_dir: str,
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     Xt = torch.tensor(X, dtype=torch.float32)
     Yt = torch.tensor(Y.reshape(-1, 1), dtype=torch.float32)
+    Wt = None
+    if w is not None:
+        wn = np.asarray(w, dtype=np.float64)
+        assert len(wn) == len(X) and (wn > 0).all(), "weights must be positive, len == len(X)"
+        wn = wn / wn.mean()  # normalize so the loss scale (and lr) stays stable
+        Wt = torch.tensor(wn, dtype=torch.float32).reshape(-1, 1)
     n = len(X)
     idx = np.random.default_rng(0).permutation(n)
     n_val = max(1, int(n * 0.2))
@@ -134,7 +159,10 @@ def train_exec_model(X: np.ndarray, Y: np.ndarray, out_dir: str,
         for i in range(0, len(perm), 256):
             b = perm[i:i + 256]
             pred = model(Xt[b])
-            loss = nn.functional.mse_loss(pred, Yt[b])
+            if Wt is None:
+                loss = nn.functional.mse_loss(pred, Yt[b])
+            else:
+                loss = (Wt[b] * (pred - Yt[b]) ** 2).mean()
             opt.zero_grad(); loss.backward(); opt.step()
     model.eval()
     with torch.no_grad():
@@ -165,6 +193,7 @@ def train_exec_model(X: np.ndarray, Y: np.ndarray, out_dir: str,
         "feature_list": FEATURES,
         "onnx": {"file": "exec_model.onnx", "sha256": sha},
         "output": "slip_ticks_f32",
+        "training": dict(meta) if meta else {},
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:

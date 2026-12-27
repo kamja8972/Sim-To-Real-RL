@@ -11,7 +11,6 @@ currently deployed model on a holdout slice of the newest fills (MAE).
 """
 from __future__ import annotations
 
-import bisect
 import csv
 import json
 import math
@@ -68,29 +67,18 @@ def save_state(deploy_dir: str, state: dict) -> None:
 
 
 def _log_to_xy(log_rows: list[dict], config_path: str) -> tuple[np.ndarray, np.ndarray]:
-    """Fill-log rows -> (features, labels) at fill bar (mirrors ingest.train_from_fill_log)."""
+    """Fill-log rows -> (features, labels) at fill bar (shared ingest converter)."""
     from qtresearch.dataio import io as dio
     from qtresearch.engine_ref.config import SimConfig
     from qtresearch.engine_ref.runner import find_repo_root
-    from qtresearch.execmodel.model import features_at_fill
+    from qtresearch.execmodel.ingest import log_rows_to_xy
 
     repo = find_repo_root(config_path)
     sim = SimConfig.from_file(config_path)
     data_dir = sim.data_dir if os.path.isabs(sim.data_dir) else os.path.join(repo, sim.data_dir)
     bars = dio.load_bars(data_dir, sim.instrument_id)
     inst = dio.load_instruments(data_dir)[0]
-
-    ts_arr = bars["ts"]
-    X, Y = [], []
-    for row in log_rows:
-        # 4c-3: bisect on the sorted ts grid (was O(n_bars) scan per fill)
-        j = max(0, bisect.bisect_right(ts_arr, row["ts_fill"]) - 1)
-        base = bars["open"][j]
-        slip = abs(row["px_filled"] - base)
-        f = features_at_fill(bars, j, row["qty_filled"], inst, 1.0, float(sim.slippage_ticks))
-        X.append(f)
-        Y.append(float(slip))
-    return np.array(X, dtype=np.float32), np.array(Y, dtype=np.float32)
+    return log_rows_to_xy(log_rows, bars, inst, sim)
 
 
 def _mae(model_dir: str, X: np.ndarray, Y: np.ndarray) -> float:
@@ -144,6 +132,8 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
                     batch_fills: int = 100, window: int = 0,
                     max_rejections: int = 2, drift_threshold: float = 1.5,
                     psi_threshold: float = 0.25, psi_gate: bool = False,
+                    synthetic_npz: str | None = None,
+                    synthetic_weight: float = 0.25,
                     fill_gap_ns: int = 300_000_000_000) -> dict:
     """One live-sync cycle: fetch -> collect -> retrain -> gate -> promote.
 
@@ -156,6 +146,10 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
     B2: per-feature PSI/CUSUM diagnostics are always computed and written to
     drift_report.json; with `psi_gate=True` a feature-level shift (PSI above
     `psi_threshold` or a CUSUM breach) also triggers the auto-rollback.
+    v2: when `synthetic_npz` exists it blends a saved synthetic pretraining set
+    (X/Y npz) into the TRAIN split with relative weight `synthetic_weight`
+    (live rows keep 1.0); the holdout/gate stays live-only. Training
+    provenance (n_live_train/n_synthetic) lands in the exec manifest.
     """
     from qtresearch.execmodel.ingest import collect_fills
     from qtresearch.execmodel.model import train_exec_model
@@ -208,7 +202,21 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
     staging = os.path.join(deploy_dir, "staging")
     if os.path.exists(staging):
         shutil.rmtree(staging)
-    stats = train_exec_model(X_tr, Y_tr, staging, epochs=epochs)
+    # v2: optional synthetic pretraining blend (TRAIN side only; holdout stays live)
+    blend_w = None
+    n_syn = 0
+    if synthetic_npz and os.path.exists(synthetic_npz):
+        from qtresearch.execmodel.model import blend_synthetic
+        z = np.load(synthetic_npz)
+        if len(z["Y"]) > 0:
+            X_tr, Y_tr, blend_w = blend_synthetic(X_tr, Y_tr, z["X"], z["Y"],
+                                                  synthetic_weight)
+            n_syn = int(len(z["Y"]))
+    stats = train_exec_model(X_tr, Y_tr, staging, epochs=epochs, w=blend_w,
+                             meta={"n_live_train": int(len(Y_tr)) - n_syn,
+                                   "n_synthetic": n_syn,
+                                   "synthetic_weight": float(synthetic_weight),
+                                   "epochs": int(epochs)} if n_syn else None)
     mae_staged = _mae(staging, X_ho, Y_ho)
 
     current = os.path.join(deploy_dir, "current")
@@ -282,7 +290,10 @@ def sync_and_deploy(repo: str, config_path: str, log_path: str, deploy_dir: str,
     save_state(deploy_dir, state)
     return {"status": "promoted", "version": new_version,
             "mae_staged": mae_staged, "mae_current": mae_current,
-            "n_train": int(len(Y_tr)), "n_fills_total": len(log_rows),
+            "n_train": int(len(Y_tr)) - n_syn,
+            "n_synthetic": n_syn,
+            "synthetic_weight": float(synthetic_weight),
+            "n_fills_total": len(log_rows),
             "psi_max": psi_summ["psi_max"],
             "drift_features": psi_summ["shifted_features"]
                               + psi_summ["cusum_features"]}

@@ -60,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     exm.add_argument("--config", default="configs/sim_l1_rand_tiny.toml")
     exm.add_argument("--rand", default="configs/randomization.toml")
     exm.add_argument("--episodes", type=int, default=50)
+    exm.add_argument("--save-xy", default=None,
+                     help="save the collected (X, Y) samples to an .npz for live blending")
     exm.add_argument("--out", default="models/exec_v1")
     col = sub.add_parser("collect", help="D6: append live fills.csv into the cumulative fill log")
     col.add_argument("--fills", required=True)
@@ -68,6 +70,10 @@ def main(argv: list[str] | None = None) -> int:
     ret = sub.add_parser("retrain-exec", help="D6: retrain the execution model from real fills")
     ret.add_argument("--log", default="data/live/fills_log.parquet")
     ret.add_argument("--config", default="configs/sim_l0_tiny.toml")
+    ret.add_argument("--sources", default="any",
+                     help="comma list of fill-log sources to train on (e.g. live)")
+    ret.add_argument("--window", type=int, default=0,
+                     help="train only on the newest N log rows (0 = all)")
     ret.add_argument("--out", default="models/exec_v2_live")
     t3p = sub.add_parser("t3", help="ONNX policy parity: Python vs Rust")
     t3p.add_argument("--model-dir", default="models/ppo_v1")
@@ -160,6 +166,10 @@ def main(argv: list[str] | None = None) -> int:
         X, Y, meta = collect_training_data(_abs(args.config), _abs(args.rand),
                                            n_episodes=args.episodes)
         print("COLLECT", meta)
+        if args.save_xy:
+            import numpy as np
+            np.savez(_abs(args.save_xy), X=X, Y=Y)
+            print("SAVED_XY", _abs(args.save_xy))
         stats = train_exec_model(X, Y, _abs(args.out))
         print("EXEC_STATS", stats)
         return 0
@@ -172,7 +182,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "retrain-exec":
         from qtresearch.execmodel.ingest import train_from_fill_log
-        stats = train_from_fill_log(_abs(args.log), _abs(args.config), _abs(args.out))
+        srcs = (None if args.sources.strip().lower() == "any"
+                else [s.strip() for s in args.sources.split(",") if s.strip()])
+        stats = train_from_fill_log(_abs(args.log), _abs(args.config),
+                                    _abs(args.out), sources=srcs,
+                                    window=args.window)
         print("RETRAIN_STATS", json.dumps(stats, indent=2))
         return 0
 

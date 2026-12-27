@@ -63,16 +63,49 @@ def collect_fills(fills_csv: str, log_path: str, source: str = "live") -> int:
     return appended
 
 
+def log_rows_to_xy(log_rows: list[dict], bars: dict, inst: dict, sim) -> tuple:
+    """Shared fill-log -> (features, labels) converter (E5-L2 features, |slip| label).
+
+    j = the bar containing ts_fill (bisect on the sorted ts grid; 4c-3)."""
+    from qtresearch.execmodel.model import features_at_fill
+
+    ts_arr = bars["ts"]
+    X, Y = [], []
+    for row in log_rows:
+        j = max(0, bisect.bisect_right(ts_arr, row["ts_fill"]) - 1)
+        base = bars["open"][j]
+        slip = abs(row["px_filled"] - base)
+        f = features_at_fill(bars, j, row["qty_filled"], inst, 1.0, float(sim.slippage_ticks))
+        X.append(f)
+        Y.append(float(slip))
+    return np.array(X, dtype=np.float32), np.array(Y, dtype=np.float32)
+
+
+def load_fill_rows(log_path: str, sources: list[str] | None = None,
+                   window: int = 0) -> list[dict]:
+    """Loads fill-log rows, optionally filtering by the `source` column and
+    taking only the newest `window` rows (0 = all)."""
+    rows = pq.read_table(log_path).to_pylist()
+    if sources:
+        want = {s.strip() for s in sources}
+        rows = [r for r in rows if r.get("source") in want]
+    if window and len(rows) > window:
+        rows = rows[-window:]
+    return rows
+
+
 def train_from_fill_log(log_path: str, config_path: str, out_dir: str,
-                        epochs: int = 300) -> dict:
+                        epochs: int = 300, sources: list[str] | None = None,
+                        window: int = 0) -> dict:
     """Trains the execution model from a real fill log (D6 retrain loop).
 
     Requires the bars of the instrument to map ts_fill -> fill bar (features at
-    fill time per engine_spec E5-L2)."""
+    fill time per engine_spec E5-L2). `sources` optionally filters rows by the
+    log's `source` column (e.g., ["live"])."""
     from qtresearch.dataio import io as dio
     from qtresearch.engine_ref.config import SimConfig
     from qtresearch.engine_ref.runner import find_repo_root
-    from qtresearch.execmodel.model import features_at_fill, train_exec_model
+    from qtresearch.execmodel.model import train_exec_model
 
     repo = find_repo_root(config_path)
     sim = SimConfig.from_file(config_path)
@@ -80,17 +113,8 @@ def train_from_fill_log(log_path: str, config_path: str, out_dir: str,
     bars = dio.load_bars(data_dir, sim.instrument_id)
     inst = dio.load_instruments(data_dir)[0]
 
-    log = pq.read_table(log_path).to_pylist()
-    ts_arr = bars["ts"]
-    X, Y = [], []
-    for row in log:
-        # 4c-3: bisect on the sorted ts grid (was O(n_bars) scan per fill)
-        j = max(0, bisect.bisect_right(ts_arr, row["ts_fill"]) - 1)
-        base = bars["open"][j]
-        slip = abs(row["px_filled"] - base)
-        f = features_at_fill(bars, j, row["qty_filled"], inst, 1.0, float(sim.slippage_ticks))
-        X.append(f)
-        Y.append(float(slip))
+    rows = load_fill_rows(log_path, sources=sources, window=window)
+    X, Y = log_rows_to_xy(rows, bars, inst, sim)
     if len(Y) < 32:
         raise ValueError(f"too few real fills to retrain: {len(Y)} (need >= 32)")
     return train_exec_model(np.array(X, dtype=np.float32), np.array(Y, dtype=np.float32),

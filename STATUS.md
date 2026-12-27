@@ -74,3 +74,23 @@
 - 검증: 수식·키워드 감사 23/23 (splitmix64 상수, E5 수식, E8 draw 순서, E14
   레버리지 부등식, E16 배치 추론 등), pytest 40 passed, CLI parity 15/15 —
   스펙 .md를 파싱하는 코드가 없어 회귀 없음.
+
+### 실측 데이터 연동 — exec model 재학습 고도화 (v2) 완료
+
+- **소스 인식 재학습**: fill log의 `source` 컬럼(기록만 되고 학습에 미사용이었음)을
+  연결 — `ingest.load_fill_rows(sources, window)` 소스·윈도우 필터,
+  `train_from_fill_log(sources=, window=)`, CLI `retrain-exec --sources/--window`.
+- **가중 학습**: `model.train_exec_model(w=)` — weighted MSE (가중치 mean 1.0
+  정규화로 lr 스케일 유지), 기본 None(기존 동작 유지).
+- **합성 프리트레이닝 블렌딩**: `model.blend_synthetic(live, syn, weight)` — 라이브
+  학습 윈도우에 합성 프리트레이닝 샘플을 상대 가중치로 혼합 (소표본 과적합·망각 방지).
+  **홀드아웃/게이트는 실측 전용 유지** (버전 간 게이트 비교 가능성 보존).
+  `live-sync --synthetic-npz ... --synthetic-weight ...` (npz는
+  `exec-model --save-xy`로 생성). 기본 off — 기존 동작 유지.
+- **Provenance**: 배포 exec manifest에 `training: {n_live_train, n_synthetic,
+  synthetic_weight, epochs}` 기록, promoted 리포트에도 노출
+  (n_train은 실측 학습 수 유지 — 블렌딩 시 n_synthetic 분리 보고).
+- **변환기 중복 제거**: `ingest.log_rows_to_xy` 공유 변환기로 pipeline._log_to_xy와
+  train_from_fill_log의 중복 제거 (pipeline은 위임).
+- 검증: 신규 테스트 5개 (레이블, 소스/윈도우 필터, 블렌드 가중치, weighted 학습+
+  manifest provenance, 파이프라인 통합) — **pytest 45 passed**, CLI parity 15/15.
