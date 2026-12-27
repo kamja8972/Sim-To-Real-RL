@@ -45,7 +45,7 @@
 
 ## 4. 다음 단계
 
-- **D4** 스펙 영문화 (+ E15/E16 스펙 헤더의 "Python 전용" 문구 정리 — Rust 미러 완비 반영)
+- ~~D4 스펙 영문화~~ → **완료 (2026-12-27, 아래 D4 섹션)**
 - v2 후보: 실측 데이터 연동, 포트폴리오 백테스트 확장, HRL 라우터 재학습 자동화,
   E16 MC 배치 CLI
 
@@ -59,3 +59,18 @@
 - 강화: 마진 0.15, 배치 5회, 배치당 에피소드 증가(단일 2,000/멀티 500) —
   동일 머신에서도 측정치가 실행마다 크게 요동(150k→45k eps/s)함을 확인해
   floor-level 스모크 게이트 성격을 명확히 함 (수 배급 회귀 포착용).
+
+### D4 (스펙 영문화 + E15/E16 헤더 정리) 완료
+
+- `specs/engine_spec.md` (315→342줄), `specs/data_spec.md` (95→104줄),
+  `specs/portfolio_spec.md` (30→33줄) — **영문 캐노니컬 버전**으로 전환.
+  모든 수식·섹션 ID(E1~E16/D1~D5)·코드 참조는 원문 그대로.
+- **E15/E16 헤더 정리**: "Python 전용" 표기 제거 → "Rust mirror verified:
+  engine-ort/src/hrl.rs·hrl_multi.rs + golden case14/case15" 명시 (E15는 A1,
+  E16은 E16 Rust 미러 작업에서 검증됨). 변경 이력에 v1.5.1 추가(번역+상태 갱신).
+- 한국어 원본(v1.5 스냅샷, 커밋 87348d1 기준)은 `docs/ko/`에 보존
+  (engine_spec 315/ data_spec 95/ portfolio 30줄 + README).
+- docs/spec_map.md 비고 갱신 (영문 캐노니컬 안내).
+- 검증: 수식·키워드 감사 23/23 (splitmix64 상수, E5 수식, E8 draw 순서, E14
+  레버리지 부등식, E16 배치 추론 등), pytest 40 passed, CLI parity 15/15 —
+  스펙 .md를 파싱하는 코드가 없어 회귀 없음.

@@ -1,4 +1,4 @@
-# D3 포트폴리오 러너 (v2 스코프)
+# Portfolio Runner (D3, v2 scope)
 
 `qt-engine portfolio --plan portfolio.toml --out-dir reports/portfolio`
 
@@ -7,11 +7,11 @@
 schema_version = 1
 
 [[sleeve]]
-config = "configs/sim_l0_standard.toml"   # 단일 자산 sim config
-policy = "models/ppo_v1"                  # ONNX 번들(없으면 config의 policy)
+config = "configs/sim_l0_standard.toml"   # single-asset sim config
+policy = "models/ppo_v1"                  # ONNX bundle (falls back to the config policy)
 seed = 42
 episodes = 1000
-weight = 0.5                              # 합산 가중치 (합계 1.0 권장)
+weight = 0.5                              # aggregation weight (sum 1.0 recommended)
 
 [[sleeve]]
 config = "configs/sim_l1_rand_tiny.toml"
@@ -20,11 +20,14 @@ episodes = 1000
 weight = 0.5
 ```
 
-## 동작
-- 각 슬리브를 독립 몬테카를로로 실행(기존 run_monte_carlo 재사용) → episodes.parquet + summary
-- 합산: 가중 수익률, 가중 샤프, 결합 생존율, 슬리브 간 수익률 상관(공통 시드 구간)
-- 출력: reports/portfolio/portfolio.md + sleeves/<i>/episodes.parquet
+## Behavior
+- Run each sleeve as an independent Monte Carlo (reusing run_monte_carlo) →
+  episodes.parquet + summary
+- Aggregation: weighted return, weighted Sharpe, combined survival rate, cross-sleeve
+  return correlation (over the common seed range)
+- Output: reports/portfolio/portfolio.md + sleeves/<i>/episodes.parquet
 
-## 한계(v2 스코프)
-- 단일 자산 엔진을 슬리브 단위로 조합하는 계층. 교차 자산 체결(공유 현금·마진)은 미지원.
-- 상관은 동일 시드 수열 간 수익률 상관으로 근사.
+## Limitations (v2 scope)
+- A layer composing the single-asset engine per sleeve. Cross-asset fills (shared
+  cash·margin) are not supported — use the E14 multi-asset engine for that.
+- Correlation is approximated as the return correlation across identical seed sequences.

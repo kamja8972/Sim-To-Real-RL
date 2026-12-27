@@ -27,8 +27,9 @@
 | E16 | 멀티에셋 계층형 정책(공유 라우터) | `policies/hrl_multi.py::MultiHierarchicalPolicy` | `engine-ort/src/hrl_multi.rs::MultiHrlPolicy` | case15 + E16.4 N=1(`test_hrl_multi`) |
 
 비고:
-- E15/E16 스펙 헤더에는 "Python 전용" 표기가 남아 있으나, 현재 Rust 미러가
-  완비되어 case14/case15로 검증된 상태다 (스펙 헤더 문구는 다음 스펙 업데이트 때 정리).
+- 스펙 문서는 D4(2026-12-27)부터 영문이 캐노니컬이다 — 한국어 원본(v1.5 스냅샷)은
+  `docs/ko/`에 보존된다. E15/E16의 "Python 전용" 표기는 Rust 미러 완비에 맞춰 정리되었다
+  (engine-ort/src/hrl.rs·hrl_multi.rs, case14/case15로 검증).
 - E5의 체결 스캔은 C2 리팩터에서 Python 공유 헬퍼(`_fill_one_order`)로 통합되어
   단일/멀티가 같은 코드를 사용한다. Rust도 C1에서 engine.rs를 하위 모듈로 분할했다.
 - E4(양자화/주문)는 멀티 모드에서 shared-margin(E14.3-6) 구조가 단일과 달라서
