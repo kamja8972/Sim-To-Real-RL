@@ -85,12 +85,15 @@ fn run_portfolio(plan_path: &std::path::Path, out_dir: &std::path::Path) -> Resu
     if plan.sleeve.is_empty() {
         return Err("plan has no sleeves".into());
     }
-    let repo_root = plan_path.ancestors().nth(2)
-        .ok_or("cannot resolve repo root")?.to_path_buf();
+    let repo_root = plan_path
+        .ancestors()
+        .find(|a| a.join("specs").is_dir())
+        .ok_or("cannot resolve repo root (specs/)")?
+        .to_path_buf();
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
 
     let mut sleeve_means: Vec<f64> = Vec::new();
-    let mut report = String::from("# Portfolio Report\n\n| sleeve | config | weight | episodes | mean return (bp) | sharpe | survival |\n|---|---|---|---|---|---|---|\n");
+    let mut report = String::from("# Portfolio Report\n\n| sleeve | config | mode | weight | episodes | mean return (bp) | sharpe | survival |\n|---|---|---|---|---|---|---|---|\n");
     for (i, sleeve) in plan.sleeve.iter().enumerate() {
         let cfg_path = if std::path::Path::new(&sleeve.config).is_absolute() {
             std::path::PathBuf::from(&sleeve.config)
@@ -100,28 +103,57 @@ fn run_portfolio(plan_path: &std::path::Path, out_dir: &std::path::Path) -> Resu
         let data_dir = if std::path::Path::new(&sim.data_dir).is_absolute() {
             std::path::Path::new(&sim.data_dir).to_path_buf()
         } else { repo_root.join(&sim.data_dir) };
-        let bars = engine_io::load::load_bars(&data_dir, sim.instrument_id)?;
-        let instruments = engine_io::load::load_instruments(&data_dir)?;
-        let inst = instruments.into_iter().find(|i| i.instrument_id == sim.instrument_id)
-            .ok_or("instrument not found")?;
-        // policy override: plan-specified bundle replaces config policy type
-        let mut sim = sim;
-        if let Some(pol) = &sleeve.policy {
-            sim.policy.kind = "onnx".to_string();
-            sim.policy.path = pol.clone();
-        }
-        let summaries = engine_mc::run_monte_carlo(&bars, &inst, &sim, &rand,
-                                                   sleeve.seed, sleeve.episodes, &repo_root);
-        let rep = engine_mc::aggregate(&summaries);
-        sleeve_means.push(rep.mean_return_bp);
-        report.push_str(&format!("| {} | {} | {:.3} | {} | {:.2} | {:.3} | {:.4} |\n",
-            i, sleeve.config, sleeve.weight, rep.n_episodes,
-            rep.mean_return_bp, rep.mean_sharpe, rep.survival_rate));
         let sleeve_dir = out_dir.join(format!("sleeve_{}", i));
         std::fs::create_dir_all(&sleeve_dir).map_err(|e| e.to_string())?;
+        // E14 multi-asset sleeve: a config with `instruments` runs the shared-account
+        // engine (run_monte_carlo_multi) with a per-asset breakdown.
+        let (mode, summaries, rep) = if !sim.instruments.is_empty() {
+            if sleeve.policy.is_some() {
+                return Err("policy override is not supported for multi-asset sleeves (E14 uses the config policy)".into());
+            }
+            let instruments = engine_io::load::load_instruments(&data_dir)?;
+            let mut bars_list: Vec<engine_core::types::Bars> = Vec::new();
+            let mut insts: Vec<engine_core::types::Instrument> = Vec::new();
+            for id in &sim.instruments {
+                bars_list.push(engine_io::load::load_bars(&data_dir, *id)?);
+                insts.push(instruments.iter().find(|i2| i2.instrument_id == *id)
+                    .ok_or("instrument not found")?.clone());
+            }
+            let outs = engine_mc::run_monte_carlo_multi(&bars_list, &insts, &sim, &rand,
+                                                        sleeve.seed, sleeve.episodes, &repo_root);
+            let summaries: Vec<engine_core::engine::Summary> =
+                outs.iter().map(|o| o.summary.clone()).collect();
+            let rep = engine_mc::aggregate(&summaries);
+            let assets = engine_mc::aggregate_assets(&outs, &sim.instruments);
+            let assets_json = serde_json::to_string_pretty(&assets).map_err(|e| e.to_string())?;
+            std::fs::write(sleeve_dir.join("assets.json"), assets_json)
+                .map_err(|e| e.to_string())?;
+            std::fs::write(sleeve_dir.join("report.md"),
+                engine_mc::report_markdown_multi(&rep, &assets)).map_err(|e| e.to_string())?;
+            ("multi", summaries, rep)
+        } else {
+            let bars = engine_io::load::load_bars(&data_dir, sim.instrument_id)?;
+            let instruments = engine_io::load::load_instruments(&data_dir)?;
+            let inst = instruments.into_iter().find(|i| i.instrument_id == sim.instrument_id)
+                .ok_or("instrument not found")?;
+            // policy override: plan-specified bundle replaces config policy type
+            let mut sim = sim;
+            if let Some(pol) = &sleeve.policy {
+                sim.policy.kind = "onnx".to_string();
+                sim.policy.path = pol.clone();
+            }
+            let summaries = engine_mc::run_monte_carlo(&bars, &inst, &sim, &rand,
+                                                       sleeve.seed, sleeve.episodes, &repo_root);
+            let rep = engine_mc::aggregate(&summaries);
+            std::fs::write(sleeve_dir.join("report.md"), engine_mc::report_markdown(&rep))
+                .map_err(|e| e.to_string())?;
+            ("single", summaries, rep)
+        };
+        sleeve_means.push(rep.mean_return_bp);
+        report.push_str(&format!("| {} | {} | {} | {:.3} | {} | {:.2} | {:.3} | {:.4} |\n",
+            i, sleeve.config, mode, sleeve.weight, rep.n_episodes,
+            rep.mean_return_bp, rep.mean_sharpe, rep.survival_rate));
         engine_mc::write_summaries_parquet(&sleeve_dir.join("episodes.parquet"), &summaries)
-            .map_err(|e| e.to_string())?;
-        std::fs::write(sleeve_dir.join("report.md"), engine_mc::report_markdown(&rep))
             .map_err(|e| e.to_string())?;
     }
     // weighted combination + cross-sleeve correlation is reported at the mean level (v2 scope)

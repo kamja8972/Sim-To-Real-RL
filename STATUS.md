@@ -120,6 +120,19 @@
 - 검증: 신규 테스트 2개 (마커 manifest로 v2→v1 내용 되돌림 검증, no-history 케이스)
   — **pytest 49 passed**, CLI parity 15/15.
 
+### 포트폴리오 백테스트 확장 (v2) 완료
+
+- `run_portfolio` 재구성: 슬리브별 **single/multi 자동 감지** — 설정에 `instruments`
+  가 있으면 E14 공유 계좌 MC(`run_monte_carlo_multi`)로 실행하고 자산별 분해
+  (`sleeve_i/assets.json` + 슬리브 리포트에 Per-asset 테이블)를 산출.
+  포트폴리오 테이블에 `mode` 컬럼 추가 (single/multi).
+- plan의 ONNX policy override는 단일 슬리브 전용 (멀티 슬리브는 config 정책 사용 —
+  설정 시 명확한 에러). repo root 해석 견고화 (specs/ 조상 탐색 — 상대 경로 plan 지원).
+- 스펙(portfolio_spec, 영문 캐노니컬) 갱신: 멀티 슬리브 동작·제한 사항 문서화 (v1.5.1).
+- 검증: CLI 스모크 — 혼합 플랜(단일 sim_l0_tiny + 멀티 case15 hrl-multi, 각 30 eps):
+  mode 컬럼 확인, 멀티 슬리브 자산별 분해(1: 1,140 / 2: 1,320 trades), 가중 평균
+  −9.32 bp, 회귀 없음 (pytest 49, parity 15/15). 산출물: `reports/portfolio_multi/`.
+
 ### E16 MC 배치 CLI (v2) 완료
 
 - `engine-mc::make_multi_policy` 확장: `policy.type = "hrl-multi"` 지원 —
