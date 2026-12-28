@@ -109,3 +109,17 @@
   exec model 재학습(이전 섹션)이 담당하고 라우터는 주기적 시뮬레이션 리프레시로 갱신.
 - 검증: 신규 테스트 2개 (부트스트랩 배포 + 게이트 방향/강제 kept + 상태 일관성)
   — **pytest 47 passed**, CLI parity 15/15.
+
+### E16 MC 배치 CLI (v2) 완료
+
+- `engine-mc::make_multi_policy` 확장: `policy.type = "hrl-multi"` 지원 —
+  `engine_ort::hrl_multi::MultiHrlPolicy` (공유 라우터, (N,7) 배치 추론).
+  시그니처가 bars_list/insts/model_repo를 받도록 확장 (정책 경로는 repo root
+  기준 해석 — `specs/parity/<case>/` 설정도 지원, specs/ 조상 탐색).
+- `run_monte_carlo_multi`에 model_repo 전달, CLI `simulate`/`mc` 멀티 브랜치 갱신.
+- 검증: 신규 테스트 `e16_hrl_multi_mc_runs_and_is_deterministic` (양 자산 거래 +
+  동일 시드 결정론) — **cargo test --release 8 passed**, CLI 스모크
+  (`mc --config specs/parity/case15_multi_hrl/sim.toml --episodes 8`):
+  82 trades/episode (Python case15 기대치와 일치), 양 자산 분해, 리포트 산출
+  (`reports/mc_hrl_multi/`). 참고: 이 설정은 randomization이 없어 에피소드 간
+  분산이 없음 (p05=p95) — MC 변동은 randomization.toml에서 온다.

@@ -121,8 +121,8 @@ fn d1_multi_asset_mc_throughput_floor() {
     let mut best = 0.0f64;
     for _ in 0..BATCHES {
         let t0 = Instant::now();
-        let outs =
-            engine_mc::run_monte_carlo_multi(&bars_list, &insts, &sim, &rand, 42, EPISODES_MULTI);
+        let outs = engine_mc::run_monte_carlo_multi(
+            &bars_list, &insts, &sim, &rand, 42, EPISODES_MULTI, &root);
         let dt = t0.elapsed().as_secs_f64();
         assert_eq!(outs.len(), EPISODES_MULTI, "mc episode count");
         best = best.max(EPISODES_MULTI as f64 / dt);

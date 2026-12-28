@@ -195,7 +195,13 @@ fn main() {
                 // E14 multi-asset simulate
                 std::fs::create_dir_all(&out).unwrap();
                 let (bars_list, insts) = load_multi_bars(&config, &sim);
-                let mut policy = engine_mc::make_multi_policy(&sim, insts.len());
+                let model_repo = config
+                    .ancestors()
+                    .find(|a| a.join("specs").is_dir())
+                    .expect("repo root (specs/)")
+                    .to_path_buf();
+                let mut policy =
+                    engine_mc::make_multi_policy(&sim, &bars_list, &insts, &model_repo);
                 let res = engine_core::engine_multi::run_episode_multi(
                     &bars_list, &insts, &sim, &rand, policy.as_mut(), seed, episode);
                 engine_io::output::write_trades_csv_multi(&out.join("trades.csv"), &res.trades)
@@ -291,9 +297,14 @@ fn main() {
             if !sim.instruments.is_empty() {
                 // E14 multi-asset MC with per-asset breakdown
                 let (bars_list, insts) = load_multi_bars(&config, &sim);
+                let model_repo = config
+                    .ancestors()
+                    .find(|a| a.join("specs").is_dir())
+                    .expect("repo root (specs/)")
+                    .to_path_buf();
                 let t0 = std::time::Instant::now();
                 let outs = engine_mc::run_monte_carlo_multi(
-                    &bars_list, &insts, &sim, &rand, seed, episodes);
+                    &bars_list, &insts, &sim, &rand, seed, episodes, &model_repo);
                 let elapsed = t0.elapsed();
                 let sums: Vec<engine_core::engine::Summary> =
                     outs.iter().map(|o| o.summary.clone()).collect();

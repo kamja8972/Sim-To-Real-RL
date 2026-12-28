@@ -316,7 +316,8 @@ pub struct MultiEpisodeOut {
 ///
 /// # Panics
 /// Panics on unsupported policy kinds.
-pub fn make_multi_policy(sim: &SimConfig, n_assets: usize)
+pub fn make_multi_policy(sim: &SimConfig, bars_list: &[Bars],
+                         insts: &[Instrument], model_repo: &std::path::Path)
     -> Box<dyn engine_core::engine_multi::MultiPolicy> {
     use engine_core::engine_multi::{DummySineMulti, NoPolicyMulti};
     match sim.policy.kind.as_str() {
@@ -328,7 +329,17 @@ pub fn make_multi_policy(sim: &SimConfig, n_assets: usize)
                     t.get("amplitude").and_then(|v| v.as_float()).unwrap_or(0.6)),
                 _ => (200, 0.6),
             };
-            Box::new(DummySineMulti { period, amplitude, n: n_assets, t: 0 })
+            Box::new(DummySineMulti { period, amplitude, n: bars_list.len(), t: 0 })
+        }
+        "hrl-multi" => {
+            // E16: one shared router routes every asset (batched (N,7) inference).
+            let p = std::path::Path::new(&sim.policy.path);
+            let path = if p.is_absolute() { p.to_path_buf() } else { model_repo.join(p) };
+            let tick_muls: Vec<i64> = insts.iter()
+                .map(|i| i.tick_size * i.lot_size * i.contract_size).collect();
+            Box::new(engine_ort::hrl_multi::MultiHrlPolicy::load(
+                &path, bars_list.to_vec(), tick_muls, sim.initial_cash_minor)
+                .expect("failed to load hrl-multi router"))
         }
         other => panic!("policy type {} not supported in multi MC (E14 v1.3)", other),
     }
@@ -343,12 +354,13 @@ pub fn run_monte_carlo_multi(
     rand: &Option<engine_core::types::Randomization>,
     base_seed: u64,
     n_episodes: usize,
+    model_repo: &std::path::Path,
 ) -> Vec<MultiEpisodeOut> {
     use rayon::prelude::*;
     (0..n_episodes as u64)
         .into_par_iter()
         .map(|ep| {
-            let mut policy = make_multi_policy(sim, insts.len());
+            let mut policy = make_multi_policy(sim, bars_list, insts, model_repo);
             let res = engine_core::engine_multi::run_episode_multi(
                 bars_list, insts, sim, rand, policy.as_mut(), base_seed, ep as i64);
             let mut by_asset: std::collections::BTreeMap<i32, MultiAssetStats> =
