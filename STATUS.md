@@ -133,6 +133,21 @@
   mode 컬럼 확인, 멀티 슬리브 자산별 분해(1: 1,140 / 2: 1,320 trades), 가중 평균
   −9.32 bp, 회귀 없음 (pytest 49, parity 15/15). 산출물: `reports/portfolio_multi/`.
 
+### ONNX 세션 캐시 (v2) 완료
+
+- D7의 스레드 로컬 세션 캐시(`cached_session`, rayon 워커별 세션 1회 로드)를
+  **HrlPolicy·MultiHrlPolicy에도 연결** — 기존에는 OnnxPolicy만 캐시를 사용하고
+  HRL 정책들은 에피소드마다 router.onnx를 재로드했다.
+- MultiHrlPolicy의 세션 필드를 `Arc<OnnxSession>`으로 전환 (HrlPolicy와 동일 패턴),
+  로더는 `cached_session` 경유 (키 = 모델 경로).
+- **성능**: hrl-multi mc (case15 설정, 12코어 release) — 8 eps 54 → **121 eps/s**,
+  100 eps **1,088 eps/s (0.09s)** — 에피소드당 라우터 로드 비용 제거로 배치가
+  커져도 처리 시간이 거의 평탄 (스레드당 1회 로드로 상각).
+- 검증: 신규 테스트 `session_cache.rs` 2개 (동일 경로 → 동일 Arc 히트 + 동일 추론,
+  다른 경로 → 분리 세션 + 동일 가중치 추론 — router.onnx의 **외부 데이터 파일**
+  (router.onnx.data)까지 복사해야 로드됨을 확인), 전체 **cargo test --release
+  10 passed** (t2 case14/15가 캐시 경유 추론 결과를 검증), CLI parity 15/15.
+
 ### E16 MC 배치 CLI (v2) 완료
 
 - `engine-mc::make_multi_policy` 확장: `policy.type = "hrl-multi"` 지원 —

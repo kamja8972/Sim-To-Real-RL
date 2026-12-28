@@ -12,7 +12,7 @@ use std::sync::Arc;
 use engine_core::engine::{Obs, Policy};
 use engine_core::types::Bars;
 
-use crate::{compute_features, OnnxSession};
+use crate::{cached_session, compute_features, OnnxSession};
 
 /// E15 evaluation policy: router argmax selects a skill every decision interval.
 pub struct HrlPolicy {
@@ -46,9 +46,9 @@ impl HrlPolicy {
             .unwrap_or(20) as usize;
         let router = m.get("router").and_then(|r| r.get("file"))
             .and_then(|v| v.as_str()).unwrap_or("router.onnx");
-        let sess = OnnxSession::load_file(&model_dir.join(router))?;
+        let sess = cached_session(&model_dir.join(router))?;
         Ok(HrlPolicy {
-            sess: Arc::new(sess),
+            sess,
             skills,
             interval,
             bars,

@@ -13,11 +13,11 @@ use std::path::Path;
 use engine_core::engine_multi::{MultiObs, MultiPolicy};
 use engine_core::types::Bars;
 
-use crate::{compute_features, OnnxSession};
+use crate::{cached_session, compute_features, OnnxSession};
 
 /// E16 evaluation policy: one shared router routes every asset independently.
 pub struct MultiHrlPolicy {
-    sess: OnnxSession,
+    sess: std::sync::Arc<OnnxSession>,
     skills: Vec<String>,
     interval: usize,
     bars_list: Vec<Bars>,
@@ -48,7 +48,7 @@ impl MultiHrlPolicy {
             .unwrap_or(20) as usize;
         let router = m.get("router").and_then(|r| r.get("file"))
             .and_then(|v| v.as_str()).unwrap_or("router.onnx");
-        let sess = OnnxSession::load_file(&model_dir.join(router))?;
+        let sess = cached_session(&model_dir.join(router))?;
         let n = bars_list.len();
         let first_closes = bars_list.iter().map(|b| b.close[0] as f64).collect();
         Ok(MultiHrlPolicy {
