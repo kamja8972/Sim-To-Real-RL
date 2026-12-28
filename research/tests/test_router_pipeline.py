@@ -7,8 +7,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))), "research", "src"))
 
 from qtresearch.dataio.generate import write_multi_dataset  # noqa: E402
+import shutil  # noqa: E402
+
 from qtresearch.live.router_pipeline import (  # noqa: E402
-    load_router_state, refresh_router)
+    load_router_state, refresh_router, rollback_router, save_router_state)
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))  # repo/research/tests -> repo
@@ -64,3 +66,35 @@ def test_refresh_router_forced_keep(tmp_path):
     assert r2["router_version"] == 1
     assert load_router_state(deploy)["router_version"] == 1
     assert not os.path.exists(os.path.join(deploy, "staging_router"))  # cleaned
+
+
+def test_rollback_router(tmp_path):
+    _ensure_data()
+    deploy = str(tmp_path / "hrl_live")
+    refresh_router(CFG, train_steps=512, deploy_dir=deploy,
+                   seed=42, interval=20, episodes=2)  # v1 bootstrap
+
+    # manually create v2 (marker manifest) + current = v2 content
+    cur = os.path.join(deploy, "current")
+    r2 = os.path.join(deploy, "r2")
+    shutil.copytree(cur, r2)
+    man = json.load(open(os.path.join(r2, "manifest.json"), encoding="utf-8"))
+    man["marker"] = "v2"
+    with open(os.path.join(r2, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(man, f, indent=2)
+    shutil.copytree(r2, cur, dirs_exist_ok=True)
+    save_router_state(deploy, {"router_version": 2, "history": ["r1", "r2"]})
+
+    rep = rollback_router(deploy)
+    assert rep["status"] == "rolled_back" and rep["from"] == "r2" and rep["to"] == "r1"
+    man_cur = json.load(open(os.path.join(cur, "manifest.json"), encoding="utf-8"))
+    assert "marker" not in man_cur  # reverted to the v1 content
+    st = load_router_state(deploy)
+    assert st["router_version"] == 1 and st["history"] == ["r1"]
+
+
+def test_rollback_router_no_history(tmp_path):
+    deploy = str(tmp_path / "hrl_live")
+    os.makedirs(deploy)
+    rep = rollback_router(deploy)
+    assert rep["status"] == "no_rollback_available" and rep["router_version"] == 0

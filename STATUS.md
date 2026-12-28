@@ -110,6 +110,16 @@
 - 검증: 신규 테스트 2개 (부트스트랩 배포 + 게이트 방향/강제 kept + 상태 일관성)
   — **pytest 47 passed**, CLI parity 15/15.
 
+### 라우터 롤백 명령 (v2) 완료
+
+- `router_pipeline.rollback_router(deploy_dir)`: exec 롤백(pipeline.rollback) 미러링 —
+  history의 이전 버전(`r<N>`)을 `current/`로 재배포, state 갱신
+  (router_version 감소, history pop). history < 2면 `no_rollback_available`,
+  버전 디렉터리 누락 시 `missing_version_dir`.
+- CLI: `router-rollback --deploy-dir models/hrl_live` (기본값은 라우터 배포 디렉터리).
+- 검증: 신규 테스트 2개 (마커 manifest로 v2→v1 내용 되돌림 검증, no-history 케이스)
+  — **pytest 49 passed**, CLI parity 15/15.
+
 ### E16 MC 배치 CLI (v2) 완료
 
 - `engine-mc::make_multi_policy` 확장: `policy.type = "hrl-multi"` 지원 —

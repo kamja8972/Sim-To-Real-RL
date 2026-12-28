@@ -126,3 +126,26 @@ def refresh_router(router_config: str, train_steps: int, deploy_dir: str,
             "cur_mean_return_bp": cur_mean,
             "gate": gate, "tolerance": float(tolerance),
             "train_stats": {k: train_stats[k] for k in ("timesteps", "skills")}}
+
+
+def rollback_router(deploy_dir: str) -> dict:
+    r"""Reverts the deployed HRL router to the previous version in history
+    (mirrors the exec-model rollback in pipeline.py).
+    """
+    from qtresearch.live.pipeline import _deploy_files
+
+    state = load_router_state(deploy_dir)
+    hist = list(state.get("history", []))
+    if len(hist) < 2:
+        return {"status": "no_rollback_available",
+                "router_version": int(state.get("router_version", 0))}
+    prev = hist[-2]
+    prev_dir = os.path.join(deploy_dir, prev)
+    if not os.path.isdir(prev_dir):
+        return {"status": "missing_version_dir", "version": prev}
+    _deploy_files(prev_dir, os.path.join(deploy_dir, "current"))
+    state["history"] = hist[:-1]
+    state["router_version"] = int(prev[1:])
+    save_router_state(deploy_dir, state)
+    return {"status": "rolled_back", "router_version": state["router_version"],
+            "from": hist[-1], "to": prev}

@@ -121,6 +121,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="B2: feature-level drift (PSI/CUSUM) triggers auto-rollback")
     rbk = sub.add_parser("live-rollback", help="4c-2: revert deployed exec model to the previous version")
     rbk.add_argument("--deploy-dir", default="models/exec_live")
+    rrb = sub.add_parser("router-rollback",
+                         help="v2: revert the deployed HRL router to the previous version")
+    rrb.add_argument("--deploy-dir", default="models/hrl_live")
     tu = sub.add_parser("train-upper", help="4c-4: PPO upper-level (skill router) training")
     tu.add_argument("--config", default="configs/sim_l0_tiny.toml")
     tu.add_argument("--steps", type=int, default=4096)
@@ -243,6 +246,12 @@ def main(argv: list[str] | None = None) -> int:
         from qtresearch.live.pipeline import rollback
         report = rollback(_abs(args.deploy_dir))
         print("LIVE_ROLLBACK", json.dumps(report, indent=2, sort_keys=True))
+        return 0
+
+    if args.cmd == "router-rollback":
+        from qtresearch.live.router_pipeline import rollback_router
+        report = rollback_router(_abs(args.deploy_dir))
+        print("ROUTER_ROLLBACK", json.dumps(report, indent=2, sort_keys=True))
         return 0
 
     if args.cmd == "train-upper":
