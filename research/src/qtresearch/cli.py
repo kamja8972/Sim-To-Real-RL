@@ -92,6 +92,16 @@ def main(argv: list[str] | None = None) -> int:
                     help="quote asset for fee conversion (binance)")
     ls.add_argument("--base-url", default=None,
                     help="override Binance REST base URL")
+    ls.add_argument("--router-config", default=None,
+                    help="multi sim config for HRL router retraining (E16)")
+    ls.add_argument("--router-deploy-dir", default="models/hrl_live")
+    ls.add_argument("--router-steps", type=int, default=0,
+                    help="PPO timesteps per cycle; 0 disables router retraining")
+    ls.add_argument("--router-episodes", type=int, default=4)
+    ls.add_argument("--router-interval", type=int, default=20)
+    ls.add_argument("--router-tolerance", type=float, default=0.0,
+                    help="promote when cand >= cur - tolerance (bp)")
+    ls.add_argument("--router-seed", type=int, default=42)
     ls.add_argument("--config", default="configs/sim_l0_tiny.toml")
     ls.add_argument("--log", default="data/live/fills_log.parquet")
     ls.add_argument("--deploy-dir", default="models/exec_live")
@@ -218,6 +228,15 @@ def main(argv: list[str] | None = None) -> int:
                                  psi_threshold=args.psi_threshold,
                                  psi_gate=args.psi_gate)
         print("LIVE_SYNC", json.dumps(report, indent=2, sort_keys=True))
+        if args.router_steps > 0 and args.router_config:
+            from qtresearch.live.router_pipeline import refresh_router
+            rr = refresh_router(_abs(args.router_config), args.router_steps,
+                                _abs(args.router_deploy_dir),
+                                seed=args.router_seed,
+                                interval=args.router_interval,
+                                episodes=args.router_episodes,
+                                tolerance=args.router_tolerance)
+            print("ROUTER_SYNC", json.dumps(rr, indent=2, sort_keys=True))
         return 0
 
     if args.cmd == "live-rollback":

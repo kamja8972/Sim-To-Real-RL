@@ -94,3 +94,18 @@
   train_from_fill_log의 중복 제거 (pipeline은 위임).
 - 검증: 신규 테스트 5개 (레이블, 소스/윈도우 필터, 블렌드 가중치, weighted 학습+
   manifest provenance, 파이프라인 통합) — **pytest 45 passed**, CLI parity 15/15.
+
+### HRL 라우터 재학습 자동화 (v2) 완료
+
+- `live/router_pipeline.py` (신규): `refresh_router` — E16 라우터 주기 리프레시:
+  ① PPO 후보 학습(`train_upper_multi`, seed+router_version으로 탐색 변화)
+  ② **동일 결정론 시드**로 현행·후보 라우터 평가 (멀티 에피소드 mean return_bp)
+  ③ not-worse 게이트 (cand ≥ cur − tolerance bp) 통과 시 `r<N>/ + current/` 버전 배포
+  (첫 사이클은 부트스트랩 무조건 배포), 실패 시 staging 정리 + 유지.
+  상태는 `state.json` {router_version, history} — exec 배포와 독립 디렉터리.
+- **live-sync 통합**: `--router-config/--router-steps/--router-episodes/--router-interval/--router-tolerance/--router-seed/--router-deploy-dir`
+  (steps=0 기본 — 기존 동작 유지; 설정 시 LIVE_SYNC 뒤 ROUTER_SYNC 실행).
+- 참고: 라우터 학습은 시뮬레이터 기반(E16 UpperLevelEnvMulti) — 실측 fill은
+  exec model 재학습(이전 섹션)이 담당하고 라우터는 주기적 시뮬레이션 리프레시로 갱신.
+- 검증: 신규 테스트 2개 (부트스트랩 배포 + 게이트 방향/강제 kept + 상태 일관성)
+  — **pytest 47 passed**, CLI parity 15/15.
